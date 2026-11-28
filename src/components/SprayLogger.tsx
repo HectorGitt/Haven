@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Mic,
   Square,
@@ -12,6 +12,8 @@ import {
   MapPin,
   Languages,
   X,
+  Camera,
+  ScanLine,
 } from 'lucide-react';
 import type {
   ParsedSprayDraft,
@@ -21,6 +23,7 @@ import type {
   SprayRecord,
 } from '../types';
 import { parseSprayEntryHybrid } from '../services/hybridAi';
+import { readProductLabel, type LabelScanResult } from '../services/labelReader';
 import { computeRecordIntegrityHash } from '../services/telemetry';
 import {
   computeSafetyIntervals,
@@ -71,6 +74,34 @@ export function SprayLogger({
   const [gpsCoords, setGpsCoords] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [queuedNotice, setQueuedNotice] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [labelScan, setLabelScan] = useState<LabelScanResult | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const labelProductId = labelScan?.match.status === 'matched' ? labelScan.match.product.id : null;
+
+  async function handleLabelPhoto(file: File | undefined) {
+    if (!file) return;
+    setScanning(true);
+    setLabelScan(null);
+    try {
+      const result = await readProductLabel(file, products);
+      setLabelScan(result);
+      if (result.match.status === 'matched') {
+        const p = result.match.product;
+        if (draft) {
+          // A photo of the bottle beats a product guessed from words.
+          setSelectedProductId(p.id);
+        } else if (!input.trim()) {
+          setInput(`Sprayed ${result.reading.brandName || p.commonBrands[0]} on `);
+          requestAnimationFrame(() => noteRef.current?.focus());
+        }
+      }
+    } finally {
+      setScanning(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
 
   async function runParse(textToParse: string, forceCloud = false) {
     if (!textToParse.trim()) return;
@@ -81,7 +112,7 @@ export function SprayLogger({
         forceCloud,
       });
       setDraft(parsed);
-      setSelectedProductId(parsed.matchedProductId ?? '');
+      setSelectedProductId(labelProductId ?? parsed.matchedProductId ?? '');
       setCrop(parsed.crop === 'unknown' ? '' : parsed.crop);
       setPlot(parsed.plot);
       setSprayDate(parsed.sprayDate);
@@ -131,7 +162,8 @@ export function SprayLogger({
     recognition.onresult = (event) => {
       const transcript = event.results[0]?.[0]?.transcript ?? '';
       if (transcript) {
-        setInput(transcript);
+        // Append, so a note started from a label photo keeps the product.
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
       }
     };
     recognition.start();
@@ -247,6 +279,7 @@ export function SprayLogger({
       setCrop('');
       setPlot('');
       setGpsCoords(undefined);
+      setLabelScan(null);
       onSaved();
     } finally {
       setSaving(false);
@@ -267,6 +300,7 @@ export function SprayLogger({
               What did you spray?
             </label>
             <textarea
+              ref={noteRef}
               id="spray-note"
               rows={3}
               value={input}
@@ -289,10 +323,30 @@ export function SprayLogger({
               >
                 {listening ? <Square size={16} /> : <Mic size={18} />}
               </button>
+              <button
+                type="button"
+                className={`mic-btn ${scanning ? 'is-busy' : ''}`}
+                onClick={() => fileRef.current?.click()}
+                disabled={scanning}
+                title="Photograph the product label"
+                aria-label="Photograph the product label"
+              >
+                {scanning ? <ScanLine size={18} /> : <Camera size={18} />}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={(e) => void handleLabelPhoto(e.target.files?.[0])}
+              />
               <span className="composer-hint">
-                {listening
-                  ? 'Listening… speak naturally.'
-                  : 'Any language or slang. Press Enter to read it.'}
+                {scanning
+                  ? 'Reading the label…'
+                  : listening
+                    ? 'Listening… speak naturally.'
+                    : 'Any language or slang, or snap the label. Press Enter to read it.'}
               </span>
               <button
                 type="button"
@@ -326,6 +380,8 @@ export function SprayLogger({
               ))}
             </div>
           </div>
+
+          {labelScan && <LabelScanCard scan={labelScan} onDismiss={() => setLabelScan(null)} />}
 
           {queuedNotice && (
             <div className="notice" role="status">
@@ -565,6 +621,52 @@ export function SprayLogger({
           </li>
         </ol>
       </aside>
+    </div>
+  );
+}
+
+function LabelScanCard({ scan, onDismiss }: { scan: LabelScanResult; onDismiss: () => void }) {
+  const { match, reading } = scan;
+  const printed = [reading.brandName, reading.activeIngredient].filter(Boolean).join(' · ');
+  const reg = reading.registrationNumber ? ` · Reg. ${reading.registrationNumber}` : '';
+
+  let tone = 'alert-warn';
+  let title: string;
+  let body: string;
+  if (match.status === 'matched') {
+    tone = 'alert-safe';
+    title = `Label read: ${match.product.commonBrands[0]}`;
+    body = `${printed}${reg}. Found in the label table as ${match.product.activeIngredient}. Now add the crop, plot and when.`;
+  } else if (match.status === 'conflict') {
+    title = "The label doesn't add up";
+    body = `The brand looks like ${match.byBrand.commonBrands[0]} but the active ingredient looks like ${match.byIngredient.activeIngredient}. Haven won't pick one. Type the product name.`;
+  } else if (match.status === 'not_pesticide') {
+    title = 'Not a pesticide';
+    body = `The label says "${printed}"${reg}. That doesn't look like a pesticide, so there is no waiting period to log. Only sprays of pesticides go in the diary.`;
+  } else if (match.status === 'unknown') {
+    title = 'Product not in the label table';
+    body = `The label says "${printed}"${reg}. Haven has no waiting period for it, so it can't give a safe date. Check the label or ask your extension officer.`;
+  } else {
+    title = "Couldn't read a label";
+    body = scan.error ?? 'Try again closer, in good light, with the product name in view. Or type it.';
+  }
+
+  return (
+    <div className={`alert ${tone}`} role="status">
+      <ScanLine size={18} />
+      <div className="alert-body">
+        <span>
+          <strong>{title}</strong> {body}
+        </span>
+        {scan.latencyMs > 0 && (
+          <div>
+            <RouteBadge route={scan.route} latencyMs={scan.latencyMs} compact />
+          </div>
+        )}
+      </div>
+      <button type="button" className="icon-btn" onClick={onDismiss} aria-label="Dismiss">
+        <X size={16} />
+      </button>
     </div>
   );
 }

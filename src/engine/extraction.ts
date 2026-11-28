@@ -7,6 +7,46 @@ import {
 } from './safetyMath';
 import type { ExtractedSprayItem, ParsedSprayDraft, ProductEntry } from '../types';
 
+export interface LabelReading {
+  readable: boolean;
+  /** False when the label is clearly not a pesticide (a fertilizer, seed, food…). */
+  isPesticide: boolean;
+  brandName: string;
+  activeIngredient: string;
+  registrationNumber: string;
+}
+
+export type LabelMatch =
+  | { status: 'matched'; product: ProductEntry; via: 'brand' | 'ingredient' }
+  | { status: 'conflict'; byBrand: ProductEntry; byIngredient: ProductEntry }
+  | { status: 'unknown' }
+  | { status: 'not_pesticide' }
+  | { status: 'unreadable' };
+
+/**
+ * Match what a model read off a product label against the label table. The model only
+ * transcribes; code decides the product. If brand and active ingredient point to
+ * different products, nothing is filled in.
+ */
+export function matchLabelReading(reading: LabelReading, products: ProductEntry[]): LabelMatch {
+  const brand = reading.brandName.trim();
+  const active = reading.activeIngredient.trim();
+  if (!reading.readable || (!brand && !active)) return { status: 'unreadable' };
+  if (!reading.isPesticide) return { status: 'not_pesticide' };
+
+  // Labels are printed text, so only exact name matches count here: a typo-tolerant match
+  // on a misread label could put the wrong waiting period on a crop.
+  const byBrand = brand ? (findMentionedProducts(brand, products)[0] ?? null) : null;
+  const byIngredient = active ? (findMentionedProducts(active, products)[0] ?? null) : null;
+
+  if (byBrand && byIngredient && byBrand.id !== byIngredient.id) {
+    return { status: 'conflict', byBrand, byIngredient };
+  }
+  if (byBrand) return { status: 'matched', product: byBrand, via: 'brand' };
+  if (byIngredient) return { status: 'matched', product: byIngredient, via: 'ingredient' };
+  return { status: 'unknown' };
+}
+
 /** Rough language guess from telltale words; only used to label the note for the farmer. */
 export function detectLanguage(text: string): string {
   const lower = text.toLowerCase();

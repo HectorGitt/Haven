@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mapModelOutput } from '../src/engine/extraction';
+import { mapModelOutput, matchLabelReading } from '../src/engine/extraction';
 import {
   computeSafetyIntervals,
   findMentionedProducts,
@@ -153,4 +153,35 @@ test('synchronous SHA-256 matches node:crypto', () => {
   for (const s of ['', 'abc', 'x'.repeat(55), 'y'.repeat(56), 'z'.repeat(64), 'ünïcødé 🍅', 'q'.repeat(1000)]) {
     assert.equal(sha256HexSync(s), createHash('sha256').update(s, 'utf8').digest('hex'));
   }
+});
+
+// Label photos: the model only transcribes; code picks the product.
+const reading = (brandName: string, activeIngredient: string, readable = true, isPesticide = true) => ({
+  readable,
+  isPesticide,
+  brandName,
+  activeIngredient,
+  registrationNumber: '',
+});
+
+test('a printed label matches by brand or by active ingredient', () => {
+  const byBrand = matchLabelReading(reading('Karate Zeon 5 CS', 'Lambda-cyhalothrin 50 g/L'), DEFAULT_PRODUCTS);
+  assert.equal(byBrand.status === 'matched' && byBrand.product.id, 'lambda-cyhalothrin');
+  const byIngredient = matchLabelReading(reading('Agro Star 25', 'Cypermethrin 250 g/L EC'), DEFAULT_PRODUCTS);
+  assert.equal(byIngredient.status === 'matched' && byIngredient.via, 'ingredient');
+  assert.equal(byIngredient.status === 'matched' && byIngredient.product.id, 'cypermethrin');
+});
+
+test('a label whose brand and ingredient disagree fills in nothing', () => {
+  const m = matchLabelReading(reading('Karate Zeon', 'Mancozeb 80% WP'), DEFAULT_PRODUCTS);
+  assert.equal(m.status, 'conflict');
+});
+
+test('unknown or unreadable labels never become a product', () => {
+  assert.equal(matchLabelReading(reading('Supergrow Foliar', 'Seaweed extract'), DEFAULT_PRODUCTS).status, 'unknown');
+  assert.equal(matchLabelReading(reading('', ''), DEFAULT_PRODUCTS).status, 'unreadable');
+  assert.equal(matchLabelReading(reading('Supergrow Plus', 'Seaweed extract', true, false), DEFAULT_PRODUCTS).status, 'not_pesticide');
+  assert.equal(matchLabelReading(reading('Karate', '', false), DEFAULT_PRODUCTS).status, 'unreadable');
+  // No typo tolerance on printed labels: a misread name must not drift onto a product.
+  assert.equal(matchLabelReading(reading('Karote', ''), DEFAULT_PRODUCTS).status, 'unknown');
 });

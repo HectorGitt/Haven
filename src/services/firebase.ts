@@ -84,7 +84,11 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   try {
     const debugMode = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG === 'true';
     if (debugMode && typeof self !== 'undefined') {
-      (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      // A pre-registered token (firebase appcheck:debugtokens:create) works with no console
+      // step; `true` makes the SDK print a fresh one that must be registered by hand.
+      const registeredToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
+      (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+        registeredToken || true;
     }
     const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || 'debug-placeholder-key';
     appCheck = initializeAppCheck(app, {

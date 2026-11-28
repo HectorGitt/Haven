@@ -1,10 +1,17 @@
-const CACHE_NAME = 'harvestsafe-shell-v2';
-const PRECACHE_URLS = ['/', '/index.html', '/manifest.json'];
+// Haven service worker: precaches the full app shell so it opens with no signal.
+// The two placeholders below are filled in at build time by vite.config.ts.
+const PRECACHE_URLS = __HAVEN_PRECACHE_URLS__;
+const CACHE_NAME = 'haven-shell-__HAVEN_CACHE_VERSION__';
+// Cross-origin-attribute scripts send an Origin header; dev/preview servers reply
+// with "Vary: Origin", which would otherwise stop cached copies from matching.
+const MATCH = { ignoreVary: true };
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -13,7 +20,12 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('haven-shell-') || k.startsWith('harvestsafe-'))
+            .filter((k) => k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
   );
@@ -24,26 +36,37 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Only cache same-origin app shell & Vite static assets
+  // Firebase, Gemini and other cross-origin calls are never cached here.
   if (url.origin !== self.location.origin) return;
 
+  // Page navigations: network first so new deploys show up, cached shell when offline.
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/index.html', copy));
+          }
+          return res;
+        })
+        .catch(async () => (await caches.match('/index.html', MATCH)) || Response.error())
+    );
+    return;
+  }
+
+  // Hashed static assets: cache first (their names change whenever content changes).
   event.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      })
-      .catch(async () => {
-        const cached = await caches.match(req);
-        if (cached) return cached;
-        if (req.mode === 'navigate') {
-          const shell = await caches.match('/index.html');
-          if (shell) return shell;
-        }
-        throw new Error('Offline and not in cache');
-      })
+    caches.match(req, MATCH).then(
+      (cached) =>
+        cached ||
+        fetch(req).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          }
+          return res;
+        })
+    )
   );
 });

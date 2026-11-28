@@ -68,13 +68,15 @@ export function TestHarness({ products }: Props) {
 
   return (
     <section className="card">
-      <div className="card-header">
+      <div className="card-head">
         <div>
-          <h2>
-            <FlaskConical size={18} className="inline-icon" /> Global 25-Entry Hybrid AI Accuracy Benchmark
+          <h2 className="card-title">
+            <FlaskConical size={18} /> Extraction benchmark
           </h2>
-          <p className="muted">
-            Tests real-world grower logs across North America, Europe, Latin America, South Asia, and West Africa (hurried field typos, global &amp; regional trade names, relative dates, and complex multi-spray Cloud Escalation cases).
+          <p className="card-sub">
+            {BENCHMARK_CASES.length} real-style field notes from five regions: typos, local brand
+            names, Spanish and Pidgin, relative dates and mixed tank notes. Each run goes through
+            the same hybrid path as the app.
           </p>
         </div>
         <button
@@ -84,44 +86,51 @@ export function TestHarness({ products }: Props) {
           onClick={() => void runBenchmark()}
         >
           <Play size={15} />
-          {running
-            ? `Running (${progress}/${BENCHMARK_CASES.length})...`
-            : `Run All ${BENCHMARK_CASES.length} Global Tests`}
+          {running ? `Running ${progress}/${BENCHMARK_CASES.length}…` : 'Run benchmark'}
         </button>
       </div>
 
-      {results.length > 0 && (
-        <div className="benchmark-stats">
-          <div className="stat-box">
-            <span className="metric-label">Extraction Pass Rate</span>
-            <strong className={accuracy >= 80 ? 'text-green' : 'text-amber'}>
-              {passedCount}/{results.length} ({accuracy}%)
-            </strong>
+      {(running || results.length > 0) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 16 }}>
+          <div className="progress" aria-hidden="true">
+            <div style={{ width: `${(progress / BENCHMARK_CASES.length) * 100}%` }} />
           </div>
-          <div className="stat-box">
-            <span className="metric-label">Avg Latency</span>
-            <strong>{avgLatency} ms</strong>
-          </div>
-          <div className="stat-box">
-            <span className="metric-label">Product Match</span>
-            <strong>{results.filter((r) => r.productMatch).length}/{results.length}</strong>
-          </div>
-          <div className="stat-box">
-            <span className="metric-label">Date Match</span>
-            <strong>{results.filter((r) => r.dateMatch).length}/{results.length}</strong>
+          <div className="stat-grid">
+            <div className="stat">
+              <span>Pass rate</span>
+              <strong className={accuracy >= 80 ? 'text-safe' : 'text-wait'}>{accuracy}%</strong>
+              <small>
+                {passedCount} of {results.length} notes fully correct
+              </small>
+            </div>
+            <div className="stat">
+              <span>Product found</span>
+              <strong>
+                {results.filter((r) => r.productMatch).length}/{results.length}
+              </strong>
+            </div>
+            <div className="stat">
+              <span>Date right</span>
+              <strong>
+                {results.filter((r) => r.dateMatch).length}/{results.length}
+              </strong>
+            </div>
+            <div className="stat">
+              <span>Average time</span>
+              <strong>{avgLatency} ms</strong>
+            </div>
           </div>
         </div>
       )}
 
       <div className="table-wrap">
-        <table className="data-table">
+        <table className="table">
           <thead>
             <tr>
               <th>#</th>
-              <th>Region / Category</th>
-              <th>Grower Field Note</th>
-              <th>Extracted (Product / Crop / Plot / Date)</th>
-              <th>Route</th>
+              <th>Field note</th>
+              <th>Extracted</th>
+              <th>Engine</th>
               <th>Result</th>
             </tr>
           </thead>
@@ -130,32 +139,25 @@ export function TestHarness({ products }: Props) {
               const res = results.find((r) => r.caseId === tc.id);
               return (
                 <tr key={tc.id}>
-                  <td>{tc.id}</td>
+                  <td className="muted">{tc.id}</td>
                   <td>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                      <span className="diff-tag">{tc.regionTag}</span>
-                      <span className="muted-sm">{tc.difficulty.replace('_', ' ')}</span>
-                    </div>
+                    <span className="bench-note">“{tc.input}”</span>
+                    <span className="sub">
+                      {tc.regionTag} · {tc.difficulty.replace(/_/g, ' ')}
+                    </span>
                   </td>
-                  <td className="entry-cell">{tc.input}</td>
                   <td>
                     {res ? (
-                      <div className="extracted-cell">
+                      <div className="bench-cell">
                         <span className={res.productMatch ? 'ok' : 'bad'}>
-                          Prod: {res.parsed.matchedProductId ?? 'null'}
+                          {res.parsed.matchedProductId ?? 'no product'}
                         </span>
-                        <span className={res.cropMatch ? 'ok' : 'bad'}>
-                          Crop: {res.parsed.crop}
-                        </span>
-                        <span className={res.plotMatch ? 'ok' : 'warn'}>
-                          Plot: {res.parsed.plot}
-                        </span>
-                        <span className={res.dateMatch ? 'ok' : 'bad'}>
-                          Date: {res.parsed.sprayDate}
-                        </span>
+                        <span className={res.cropMatch ? 'ok' : 'bad'}>{res.parsed.crop}</span>
+                        <span className={res.plotMatch ? 'ok' : 'warn'}>{res.parsed.plot}</span>
+                        <span className={res.dateMatch ? 'ok' : 'bad'}>{res.parsed.sprayDate}</span>
                       </div>
                     ) : (
-                      <span className="muted-sm">Not run yet</span>
+                      <span className="muted small">Not run</span>
                     )}
                   </td>
                   <td>
@@ -166,22 +168,22 @@ export function TestHarness({ products }: Props) {
                         compact
                       />
                     ) : (
-                      '—'
+                      <span className="muted">–</span>
                     )}
                   </td>
                   <td>
                     {res ? (
                       res.passed ? (
-                        <span className="pass-icon">
+                        <span className="result-pass">
                           <CheckCircle2 size={16} /> Pass
                         </span>
                       ) : (
-                        <span className="fail-icon">
-                          <XCircle size={16} /> Check
+                        <span className="result-fail">
+                          <XCircle size={16} /> Miss
                         </span>
                       )
                     ) : (
-                      '—'
+                      <span className="muted">–</span>
                     )}
                   </td>
                 </tr>

@@ -377,9 +377,9 @@ function deterministicParseFallback(
 
   let ambiguityNote: string | undefined;
   if (multipleProducts) {
-    ambiguityNote = `Detected ${matchedProducts.length} products (${matchedProducts.map((p) => p.commonBrands[0]).join(' + ')}). Escalate to Cloud Gemini (or queue offline) to split into separate plot records.`;
+    ambiguityNote = `It mentions ${matchedProducts.length} products (${matchedProducts.map((p) => p.commonBrands[0]).join(' and ')}). Each one needs its own entry and its own waiting period.`;
   } else if (unknownChemical) {
-    ambiguityNote = 'Could not match a verified active ingredient from the local PHI table. Please confirm manually or escalate to Cloud Gemini.';
+    ambiguityNote = "The product isn't in the label table. Pick it from the list below, or let Cloud Gemini take a look.";
   }
 
   return {
@@ -408,6 +408,9 @@ async function runDirectChromeNano(prompt: string): Promise<string | null> {
   try {
     const factory = g.LanguageModel?.create ? g.LanguageModel : g.ai?.languageModel;
     if (!factory?.create) return null;
+    // Only use Nano when it is already on the device. Calling create() while it is merely
+    // "downloadable" tries to start a download and stalls the note for seconds.
+    if ((await detectChromeNano()).status !== 'available') return null;
 
     const session = await factory.create({
       expectedInputs: [{ type: 'text', languages: ['en'] }],
@@ -721,20 +724,23 @@ Answer:`;
 
   const latencyMs = Math.round(performance.now() - started);
   if (matched) {
+    const product = matched.latestRecord.productName.split(' (')[0];
+    const days = `${matched.daysRemaining} more day${matched.daysRemaining === 1 ? '' : 's'}`;
     const answer =
       matched.status === 'SAFE'
-        ? `Yes — ${matched.plot} (${matched.crop}) is SAFE to harvest today. The ${matched.latestRecord.phiDays}-day waiting period for ${matched.latestRecord.productName} ended on ${formatDisplayDate(matched.safeHarvestDate)}.`
-        : `No — DO NOT harvest ${matched.plot} (${matched.crop}) today. Wait ${matched.daysRemaining} more day(s): safe to harvest from ${formatDisplayDate(matched.safeHarvestDate)} (${matched.latestRecord.phiDays}-day label PHI after ${matched.latestRecord.productName}).`;
+        ? `Yes. ${matched.plot} ${matched.crop} is safe to harvest today. The ${matched.latestRecord.phiDays}-day waiting period after ${product} ended on ${formatDisplayDate(matched.safeHarvestDate)}.`
+        : `Not yet. Wait ${days} before harvesting ${matched.plot} ${matched.crop}. It is safe from ${formatDisplayDate(matched.safeHarvestDate)}, ${matched.latestRecord.phiDays} days after the ${product} spray.${matched.restrictedWarning ? ' This product also has an export alert, so check with your buyer.' : ''}`;
     return { answer, route: 'DETERMINISTIC_FALLBACK', latencyMs };
   }
 
   const summaryLines = summaries.map((s) =>
     s.status === 'SAFE'
-      ? `${s.plot} (${s.crop}): SAFE today.`
-      : `${s.plot} (${s.crop}): WAIT ${s.daysRemaining}d (safe ${formatDisplayDate(s.safeHarvestDate)}).`
+      ? `• ${s.plot} ${s.crop}: ready today`
+      : `• ${s.plot} ${s.crop}: wait ${s.daysRemaining} day${s.daysRemaining === 1 ? '' : 's'} (safe from ${formatDisplayDate(s.safeHarvestDate)})`
   );
+  const readyCount = summaries.filter((s) => s.status === 'SAFE').length;
   return {
-    answer: `Current plot harvest status:\n${summaryLines.join('\n')}`,
+    answer: `${readyCount} of ${summaries.length} plots are ready to harvest today.\n${summaryLines.join('\n')}`,
     route: 'DETERMINISTIC_FALLBACK',
     latencyMs,
   };

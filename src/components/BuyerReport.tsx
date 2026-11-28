@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Cloud, Printer, ShieldAlert, Lock } from 'lucide-react';
+import { Cloud, Printer, ShieldAlert, Lock, ScrollText, WifiOff } from 'lucide-react';
 import type { InferenceRoute, RegionPack, SprayRecord } from '../types';
 import { formatDisplayDate, summarizePlots } from '../engine/safetyMath';
 import { generateBuyerComplianceSummary } from '../services/hybridAi';
 import { makeQuickSyncHash } from '../services/telemetry';
+import { cropGlyph } from '../data/crops';
 import { RouteBadge } from './RouteBadge';
 import { QrStamp } from './QrStamp';
 
@@ -30,6 +31,11 @@ export function BuyerReport({ records, region, isOnline }: Props) {
   const chainSeed = records.map((r) => r.integrityHash).join('|') || farmName;
   const passportChainHash = makeQuickSyncHash(chainSeed);
   const lotCode = `HVN-${passportChainHash.slice(-6).toUpperCase()}`;
+  const issued = new Date().toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 
   async function handleGenerateSummary() {
     setGenerating(true);
@@ -42,23 +48,37 @@ export function BuyerReport({ records, region, isOnline }: Props) {
   }
 
   return (
-    <section className="card report-card">
-      <div className="card-header no-print">
+    <>
+      <div className="page-head no-print">
         <div>
-          <h2>QR Harvest Passport &amp; Buyer Audit Certificate</h2>
-          <p className="muted">
-            Cloud Escalation feature: generates an executive food-safety summary and SHA-256 QR Harvest Passport for GlobalG.A.P., cooperative buyers, and export inspectors.
+          <h1>Harvest passport</h1>
+          <p>
+            A clean spray record to hand to a buyer, co-op or inspector. It shows when each plot
+            became safe to harvest, with a fingerprint on every entry.
           </p>
         </div>
-        <div className="report-actions">
+      </div>
+
+      <section className="card no-print">
+        <div className="passport-controls">
+          <label className="field">
+            <span>Farm or co-op name</span>
+            <input
+              className="input"
+              type="text"
+              value={farmName}
+              onChange={(e) => setFarmName(e.target.value)}
+            />
+          </label>
           <button
             type="button"
             className="btn btn-cloud"
-            disabled={generating || records.length === 0}
+            disabled={generating || records.length === 0 || !isOnline}
             onClick={() => void handleGenerateSummary()}
+            title={isOnline ? 'Cloud Gemini writes a short summary for the buyer' : 'Needs signal'}
           >
-            <Cloud size={15} />
-            {generating ? 'Generating...' : 'Generate Cloud Summary'}
+            <Cloud size={16} />
+            {generating ? 'Writing summary…' : 'Add buyer summary'}
           </button>
           <button
             type="button"
@@ -66,151 +86,166 @@ export function BuyerReport({ records, region, isOnline }: Props) {
             disabled={records.length === 0}
             onClick={() => window.print()}
           >
-            <Printer size={15} />
-            Print / Export PDF
+            <Printer size={16} />
+            Print or save PDF
           </button>
         </div>
-      </div>
-
-      <div className="report-farm-row no-print">
-        <label className="field">
-          <span>Farm / Ranch / Cooperative Name</span>
-          <input
-            type="text"
-            value={farmName}
-            onChange={(e) => setFarmName(e.target.value)}
-          />
-        </label>
         {!isOnline && (
-          <p className="muted-sm">
-            Currently offline — QR Passport &amp; SHA-256 verification work 100% offline; Cloud Gemini narrative activates when online.
+          <p className="small muted" style={{ marginTop: 10, display: 'flex', gap: 6, alignItems: 'center' }}>
+            <WifiOff size={14} /> You are offline. The passport works fully offline; the written
+            buyer summary needs signal.
           </p>
         )}
-      </div>
+      </section>
 
       {records.length === 0 ? (
-        <div className="empty-state">
-          <p>Log at least one spray record in the Diary tab to generate a verifiable QR Harvest Passport.</p>
+        <div className="empty">
+          <span className="empty-art">
+            <ScrollText size={26} />
+          </span>
+          <h3>No sprays logged yet</h3>
+          <p>Log at least one spray and your harvest passport builds itself here.</p>
         </div>
       ) : (
-        <div className="printable-sheet">
-          <div className="sheet-header">
+        <article className="sheet">
+          <header className="sheet-head">
             <div>
-              <span className="sheet-eyebrow">
-                HAVEN • {region.shortBadge.toUpperCase()} LOT PASSPORT ({lotCode})
+              <span className="eyebrow">
+                Harvest passport · {region.standardName}
               </span>
-              <h3>{farmName}</h3>
-              <p className="muted-sm">
-                Standard: {region.standardName} • Generated{' '}
-                {new Date().toLocaleDateString('en-GB', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                })}{' '}
-                • {records.length} SHA-256 signed application(s)
+              <h2 className="sheet-title">{farmName}</h2>
+              <p className="sheet-meta">
+                Issued {issued} · {records.length} confirmed spray
+                {records.length === 1 ? '' : 's'} · {summaries.length} plot
+                {summaries.length === 1 ? '' : 's'}
               </p>
-              <div style={{ marginTop: '0.35rem' }}>
-                <span className="hash-chip">
-                  <Lock size={11} /> Ledger Digest: {passportChainHash}
+              <p style={{ marginTop: 10 }}>
+                <span className="hash" title="Digest of every record fingerprint in this passport">
+                  <Lock size={11} /> Ledger digest {passportChainHash}
                 </span>
-              </div>
+              </p>
             </div>
-            <QrStamp seed={passportChainHash} lotCode={lotCode} />
-          </div>
+            <div className="sheet-seal">
+              <QrStamp seed={passportChainHash} lotCode={lotCode} />
+            </div>
+          </header>
 
           {summaryResult && (
             <div className="summary-box">
-              <div className="qa-answer-header">
-                <strong>Executive Compliance Summary</strong>
+              <div className="summary-box-head">
+                <strong>Summary for the buyer</strong>
                 <RouteBadge route={summaryResult.route} latencyMs={summaryResult.latencyMs} compact />
               </div>
               <p>{summaryResult.summary}</p>
             </div>
           )}
 
-          <h4>Block / Plot Readiness &amp; Destination MRL Snapshot</h4>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Block / Plot</th>
-                  <th>Crop</th>
-                  <th>Last Product</th>
-                  <th>Safe Harvest Date</th>
-                  <th>EU / US Export MRL</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summaries.map((s) => (
-                  <tr key={`${s.plot}-${s.crop}`}>
-                    <td><strong>{s.plot}</strong></td>
-                    <td>{s.crop}</td>
-                    <td>{s.latestRecord.productName}</td>
-                    <td>{formatDisplayDate(s.safeHarvestDate)}</td>
-                    <td>
-                      <span className={`mrl-chip ${s.euExportEligible ? 'mrl-ok' : 'mrl-hold'}`}>
-                        {s.euExportEligible ? 'EU OK' : 'EU Hold'}
-                      </span>{' '}
-                      <span className={`mrl-chip ${s.usEpaEligible ? 'mrl-ok' : 'mrl-hold'}`}>
-                        {s.usEpaEligible ? 'US OK' : 'US Hold'}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`status-pill status-${s.status.toLowerCase()}`}>
-                        {s.status === 'SAFE'
-                          ? 'READY FOR HARVEST'
-                          : s.status === 'RESTRICTED'
-                            ? `MRL ALERT (WAIT ${s.daysRemaining}d)`
-                            : `WAIT ${s.daysRemaining}d`}
-                      </span>
-                    </td>
+          <section className="sheet-section">
+            <h4>Plot status</h4>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Plot</th>
+                    <th>Last spray</th>
+                    <th>Safe to harvest from</th>
+                    <th>Export</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {summaries.map((s) => (
+                    <tr key={`${s.plot}-${s.crop}`}>
+                      <td>
+                        <strong>{s.plot}</strong>
+                        <span className="sub">
+                          {cropGlyph(s.crop)} {s.crop}
+                        </span>
+                      </td>
+                      <td>
+                        {s.latestRecord.productName.split(' (')[0]}
+                        <span className="sub">{formatDisplayDate(s.latestRecord.sprayDate)}</span>
+                      </td>
+                      <td>
+                        <strong>{formatDisplayDate(s.safeHarvestDate)}</strong>
+                      </td>
+                      <td>
+                        <span className={`badge ${s.euExportEligible ? 'badge-safe' : 'badge-restricted'}`}>
+                          EU {s.euExportEligible ? '✓' : '✗'}
+                        </span>{' '}
+                        <span className={`badge ${s.usEpaEligible ? 'badge-safe' : 'badge-restricted'}`}>
+                          US {s.usEpaEligible ? '✓' : '✗'}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge badge-${s.status.toLowerCase()}`}>
+                          {s.status === 'SAFE'
+                            ? 'Ready'
+                            : s.status === 'RESTRICTED'
+                              ? `Alert · ${s.daysRemaining}d`
+                              : `Wait ${s.daysRemaining}d`}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-          <h4 style={{ marginTop: '1.25rem' }}>Signed Chronological Application Log</h4>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Spray Date</th>
-                  <th>Block / Crop</th>
-                  <th>Active Ingredient</th>
-                  <th>Label PHI / REI</th>
-                  <th>Safe From</th>
-                  <th>Record Hash</th>
-                </tr>
-              </thead>
-              <tbody>
-                {records.map((r) => (
-                  <tr key={r.id}>
-                    <td>{formatDisplayDate(r.sprayDate)}</td>
-                    <td>{r.plot} ({r.crop})</td>
-                    <td>
-                      {r.activeIngredient}
-                      {r.restrictedWarning && (
-                        <div className="text-red-sm">
-                          <ShieldAlert size={12} /> Export MRL / Regulatory alert
-                        </div>
-                      )}
-                    </td>
-                    <td>{r.phiDays}d / {r.reiHours}h</td>
-                    <td><strong>{formatDisplayDate(r.safeHarvestDate)}</strong></td>
-                    <td><code>{r.integrityHash.slice(0, 13)}</code></td>
+          <section className="sheet-section">
+            <h4>Spray record</h4>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Plot</th>
+                    <th>Active ingredient</th>
+                    <th>Label wait / re-entry</th>
+                    <th>Safe from</th>
+                    <th>Fingerprint</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {records.map((r) => (
+                    <tr key={r.id}>
+                      <td>{formatDisplayDate(r.sprayDate)}</td>
+                      <td>
+                        {r.plot}
+                        <span className="sub">{r.crop}</span>
+                      </td>
+                      <td>
+                        {r.activeIngredient}
+                        {r.restrictedWarning && (
+                          <span className="sub text-alert" style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                            <ShieldAlert size={12} /> Export alert
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {r.phiDays} d / {r.reiHours} h
+                      </td>
+                      <td>
+                        <strong>{formatDisplayDate(r.safeHarvestDate)}</strong>
+                      </td>
+                      <td>
+                        <code>{r.integrityHash.slice(0, 12)}</code>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           <p className="sheet-disclaimer">
-            Disclaimer: Haven records grower-confirmed spray applications and computes Pre-Harvest Intervals (PHI), Re-Entry Intervals (REI), and reference Maximum Residue Limit (MRL) flags deterministically. It never recommends pesticides or application rates. Always verify against the registered physical product label in your jurisdiction.
+            Haven records sprays that the grower has confirmed. It works out waiting periods (PHI),
+            re-entry times (REI) and reference residue-limit flags with fixed rules. It never
+            recommends products or rates. Always check the registered label in your country.
           </p>
-        </div>
+        </article>
       )}
-    </section>
+    </>
   );
 }

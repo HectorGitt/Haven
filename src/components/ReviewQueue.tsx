@@ -1,6 +1,7 @@
-import { CloudUpload, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { CloudUpload, CheckCircle2, X, AlertTriangle } from 'lucide-react';
 import type { ProductEntry, QueuedEscalationItem } from '../types';
 import { computeSafetyIntervals, formatDisplayDate } from '../engine/safetyMath';
+import { cropGlyph } from '../data/crops';
 
 interface Props {
   queue: QueuedEscalationItem[];
@@ -23,23 +24,21 @@ export function ReviewQueue({ queue, products, onConfirm, onDiscard }: Props) {
 
   return (
     <section className="card review-queue">
-      <div className="card-header">
+      <div className="card-head">
         <div>
-          <h2>
-            <CloudUpload size={18} /> Review cloud-audited entries ({total})
+          <h2 className="card-title">
+            <CloudUpload size={18} /> Check {total} entr{total === 1 ? 'y' : 'ies'} from your offline notes
           </h2>
-          <p className="muted">
-            Cloud Gemini split your offline notes into separate records. Check each one. Only the
-            entries you confirm are added to your diary.
+          <p className="card-sub">
+            Cloud Gemini split these notes once you had signal. Only the entries you confirm go in
+            your diary.
           </p>
         </div>
       </div>
 
       {awaiting.map((q) => (
         <div key={q.id} className="review-note">
-          <p className="review-raw">
-            <span className="muted-sm">Your note:</span> “{q.rawInput}”
-          </p>
+          <p className="review-raw">“{q.rawInput}”</p>
           <ul className="review-items">
             {(q.resolvedItems ?? []).map((item, idx) => {
               const prod = products.find((p) => p.id === item.matchedProductId) ?? null;
@@ -48,39 +47,41 @@ export function ReviewQueue({ queue, products, onConfirm, onDiscard }: Props) {
               return (
                 <li key={`${q.id}-${idx}`} className="review-item">
                   <div className="review-fields">
-                    <strong>{prod ? prod.commonBrands[0] : item.productText || 'Unknown product'}</strong>
+                    <strong>
+                      {prod ? prod.commonBrands[0] : item.productText || 'Unknown product'} on{' '}
+                      {cropGlyph(item.crop)} {item.crop}
+                    </strong>
                     <span>
-                      {item.crop} • {item.plot} • sprayed {formatDisplayDate(item.sprayDate)}
+                      {item.plot} · sprayed {formatDisplayDate(item.sprayDate)}
                     </span>
                     {math ? (
-                      <span className="muted-sm">
-                        Safe to harvest from {formatDisplayDate(math.safeHarvestDate)} (
-                        {math.phiDays}-day label PHI)
+                      <span className="review-safe">
+                        Safe to harvest from {formatDisplayDate(math.safeHarvestDate)}
                       </span>
                     ) : (
                       <span className="review-warn">
-                        <AlertTriangle size={13} /> Not in the product table or crop unclear. Log
-                        this one by hand.
+                        <AlertTriangle size={13} /> Not in the label table, or the crop is unclear.
+                        Log this one by hand.
                       </span>
                     )}
                   </div>
                   <div className="review-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => onDiscard(q.id, idx)}
+                    >
+                      <X size={14} /> Discard
+                    </button>
                     {usable && (
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
                         onClick={() => void onConfirm(q.id, idx)}
                       >
-                        <CheckCircle2 size={14} /> Confirm &amp; save
+                        <CheckCircle2 size={14} /> Confirm
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => onDiscard(q.id, idx)}
-                    >
-                      <XCircle size={14} /> Discard
-                    </button>
                   </div>
                 </li>
               );

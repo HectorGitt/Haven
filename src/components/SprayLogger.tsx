@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import {
   Mic,
-  MicOff,
+  Square,
   Sparkles,
   CheckCircle2,
   AlertTriangle,
   CloudUpload,
   ShieldAlert,
-  Calendar,
-  Globe,
+  CalendarCheck,
   Clock,
   MapPin,
+  Languages,
+  X,
 } from 'lucide-react';
 import type {
   ParsedSprayDraft,
@@ -32,15 +33,30 @@ interface Props {
   products: ProductEntry[];
   region: RegionPack;
   isOnline: boolean;
+  queuedCount: number;
   onSaveRecord: (record: SprayRecord) => Promise<void>;
+  onSaved: () => void;
   onQueueOfflineEscalation: (item: QueuedEscalationItem) => void;
 }
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  es: 'Spanish',
+  fr: 'French',
+  pt: 'Portuguese',
+  pcm: 'Pidgin',
+  hi: 'Hindi',
+  sw: 'Swahili',
+  yo: 'Yoruba',
+  ha: 'Hausa',
+};
 
 export function SprayLogger({
   products,
   region,
   isOnline,
+  queuedCount,
   onSaveRecord,
+  onSaved,
   onQueueOfflineEscalation,
 }: Props) {
   const [input, setInput] = useState('');
@@ -132,8 +148,10 @@ export function SprayLogger({
     };
     onQueueOfflineEscalation(item);
     setQueuedNotice(
-      'Queued for Cloud Gemini audit. When signal returns it will be split into separate entries for you to review and confirm.'
+      'Saved for later. When you have signal, Cloud Gemini will split this note into separate entries for you to check and confirm.'
     );
+    setDraft(null);
+    setInput('');
   }
 
   const matchedProduct = products.find((p) => p.id === selectedProductId) ?? null;
@@ -229,262 +247,324 @@ export function SprayLogger({
       setCrop('');
       setPlot('');
       setGpsCoords(undefined);
+      onSaved();
     } finally {
       setSaving(false);
     }
   }
 
+  const langName = draft?.detectedLanguage && draft.detectedLanguage !== 'en'
+    ? LANGUAGE_NAMES[draft.detectedLanguage] ?? draft.detectedLanguage.toUpperCase()
+    : null;
+  const entryCount = 1 + (draft?.additionalItems?.length ?? 0);
+
   return (
-    <section className="card logger-card">
-      <div className="card-header">
-        <div>
-          <h2>Log a Field Spray Application</h2>
-          <p className="muted">
-            Speak or type in English, Spanish, French, or regional slang—even offline. AI extracts structured fields; deterministic code computes PHI, REI &amp; MRL eligibility.
-          </p>
-        </div>
-        <span className="region-pack-tag" title={region.regulatoryNote}>
-          <Globe size={13} />
-          {region.shortBadge}
-        </span>
-      </div>
-
-      <div className="input-row">
-        <textarea
-          rows={2}
-          className="spray-textarea"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={`e.g. "${region.examplePrompts[0]}"`}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void runParse(input);
-            }
-          }}
-        />
-        <div className="input-actions">
-          <button
-            type="button"
-            className={`btn btn-icon ${listening ? 'btn-recording' : 'btn-secondary'}`}
-            onClick={handleVoiceInput}
-            title={`Speak spray log (${region.speechLang})`}
-          >
-            {listening ? <MicOff size={18} /> : <Mic size={18} />}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={parsing || !input.trim()}
-            onClick={() => void runParse(input)}
-          >
-            <Sparkles size={16} />
-            {parsing ? 'Parsing...' : 'Parse Entry'}
-          </button>
-        </div>
-      </div>
-
-      <div className="example-chips">
-        <span className="chips-label">Try ({region.shortBadge}):</span>
-        {region.examplePrompts.map((ex) => (
-          <button
-            key={ex}
-            type="button"
-            className="chip"
-            onClick={() => {
-              setInput(ex);
-              void runParse(ex);
-            }}
-          >
-            {ex}
-          </button>
-        ))}
-      </div>
-
-      {queuedNotice && (
-        <div className="alert alert-amber" style={{ marginTop: '0.85rem' }}>
-          <Clock size={16} />
-          <div className="alert-body">{queuedNotice}</div>
-        </div>
-      )}
-
-      {draft && (
-        <div className="confirm-panel">
-          <div className="confirm-header">
-            <div className="confirm-title">
-              <CheckCircle2 size={18} className="text-green" />
-              <strong>Confirm Extracted Record</strong>
-              {draft.detectedLanguage && draft.detectedLanguage !== 'en' && (
-                <span className="diff-tag">Lang: {draft.detectedLanguage.toUpperCase()}</span>
-              )}
-              <span className="muted-sm">(SHA-256 signed on confirmation)</span>
-            </div>
-            <RouteBadge route={draft.telemetry.route} latencyMs={draft.telemetry.latencyMs} />
-          </div>
-
-          <p className="telemetry-note">{draft.telemetry.reason}</p>
-
-          {draft.needsCloudEscalation && (
-            <div className="alert alert-amber">
-              <AlertTriangle size={16} />
-              <div className="alert-body">
-                <strong>Complex / Ambiguous Note Detected:</strong>{' '}
-                {draft.ambiguityNote || 'Low confidence or multiple products detected.'}
-              </div>
-              {isOnline ? (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-cloud"
-                  disabled={parsing}
-                  onClick={() => void runParse(draft.rawInput, true)}
-                >
-                  <CloudUpload size={14} />
-                  Escalate to Cloud Gemini
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={handleQueueForOnlineAudit}
-                >
-                  <Clock size={14} />
-                  Queue Auto-Audit When Online
-                </button>
-              )}
-            </div>
-          )}
-
-          {draft.additionalItems && draft.additionalItems.length > 0 && (
-            <div className="split-items-box">
-              <strong>
-                Tank-Mix / Multi-Entry Split (+{draft.additionalItems.length} additional application
-                {draft.additionalItems.length > 1 ? 's' : ''} will also be logged):
-              </strong>
-              <ul>
-                {draft.additionalItems.map((it, idx) => (
-                  <li key={idx}>
-                    {it.productText} ({it.matchedProductId ?? 'unmatched'}) → {it.crop} @ {it.plot} ({it.sprayDate})
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="form-grid">
-            <label className="field">
-              <span>Product (Verified Active Ingredient Table)</span>
-              <select
-                value={selectedProductId}
-                onChange={(e) => setSelectedProductId(e.target.value)}
+    <div className="log-layout">
+      <section className="card">
+        <div className="composer">
+          <div className="composer-box">
+            <label htmlFor="spray-note" className="sr-only">
+              What did you spray?
+            </label>
+            <textarea
+              id="spray-note"
+              rows={3}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={`What did you spray? e.g. "${region.examplePrompts[0]}"`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void runParse(input);
+                }
+              }}
+            />
+            <div className="composer-bar">
+              <button
+                type="button"
+                className={`mic-btn ${listening ? 'is-recording' : ''}`}
+                onClick={handleVoiceInput}
+                title={listening ? 'Listening…' : `Speak your note (${region.speechLang})`}
+                aria-label={listening ? 'Listening' : 'Speak your note'}
               >
-                <option value="">-- Select verified product --</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.commonBrands.slice(0, 2).join(' / ')} — {p.activeIngredient} (PHI: {p.defaultPhiDays}d)
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>Crop</span>
-              <input
-                type="text"
-                value={crop}
-                onChange={(e) => setCrop(e.target.value)}
-                placeholder="e.g. tomato, grape, strawberry"
-              />
-            </label>
-
-            <label className="field">
-              <span>Block / Plot / Greenhouse</span>
-              <input
-                type="text"
-                value={plot}
-                onChange={(e) => setPlot(e.target.value)}
-                placeholder="e.g. North Block, Vineyard B"
-              />
-            </label>
-
-            <label className="field">
-              <span>Spray Date</span>
-              <input
-                type="date"
-                value={sprayDate}
-                onChange={(e) => setSprayDate(e.target.value)}
-              />
-            </label>
+                {listening ? <Square size={16} /> : <Mic size={18} />}
+              </button>
+              <span className="composer-hint">
+                {listening
+                  ? 'Listening… speak naturally.'
+                  : 'Any language or slang. Press Enter to read it.'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={parsing || !input.trim()}
+                onClick={() => void runParse(input)}
+              >
+                <Sparkles size={16} />
+                {parsing ? 'Reading…' : 'Read note'}
+              </button>
+            </div>
           </div>
 
-          {matchedProduct?.restrictedWarning && (
-            <div className="alert alert-red">
-              <ShieldAlert size={18} />
-              <div>
-                <strong>Global MRL &amp; Regulatory Alert:</strong> {matchedProduct.restrictedWarning}
-              </div>
+          <div>
+            <p className="eyebrow" style={{ marginBottom: 8 }}>
+              Try an example · {region.shortBadge}
+            </p>
+            <div className="chips">
+              {region.examplePrompts.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setInput(ex);
+                    void runParse(ex);
+                  }}
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {queuedNotice && (
+            <div className="notice" role="status">
+              <Clock size={18} />
+              <span>{queuedNotice}</span>
             </div>
           )}
 
-          {safetyPreview && matchedProduct && (
-            <div className="safety-preview">
-              <div className="preview-metric">
-                <span className="metric-label">Pre-Harvest Interval (PHI)</span>
-                <strong>{safetyPreview.phiDays} days</strong>
+          {draft && (
+            <div className="draft">
+              <div className="draft-head">
+                <div>
+                  <h3>Check the details</h3>
+                  <p>
+                    Fix anything that is wrong. Nothing is saved until you confirm.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {langName && (
+                    <span className="badge badge-neutral">
+                      <Languages size={12} /> Read from {langName}
+                    </span>
+                  )}
+                  <RouteBadge route={draft.telemetry.route} latencyMs={draft.telemetry.latencyMs} compact />
+                </div>
               </div>
-              <div className="preview-metric">
-                <span className="metric-label">Worker Re-Entry (REI)</span>
-                <strong>{safetyPreview.reiHours} hours</strong>
+
+              {draft.needsCloudEscalation && (
+                <div className="alert alert-warn">
+                  <AlertTriangle size={18} />
+                  <div className="alert-body">
+                    <span>
+                      <strong>This note needs a closer look.</strong>{' '}
+                      {draft.ambiguityNote || 'It mentions several products or is unclear.'}
+                    </span>
+                    <div>
+                      {isOnline ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-cloud"
+                          disabled={parsing}
+                          onClick={() => void runParse(draft.rawInput, true)}
+                        >
+                          <CloudUpload size={14} />
+                          {parsing ? 'Asking Cloud Gemini…' : 'Ask Cloud Gemini to split it'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={handleQueueForOnlineAudit}
+                        >
+                          <Clock size={14} />
+                          Save it and check when I have signal
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="draft-grid">
+                <label className="field">
+                  <span>Product</span>
+                  <select
+                    className="select"
+                    value={selectedProductId}
+                    onChange={(e) => setSelectedProductId(e.target.value)}
+                  >
+                    <option value="">Choose from the label table…</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.commonBrands.slice(0, 2).join(' / ')} ({p.activeIngredient})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Crop</span>
+                  <input
+                    className="input"
+                    type="text"
+                    value={crop}
+                    onChange={(e) => setCrop(e.target.value)}
+                    placeholder="tomato, grape, beans…"
+                  />
+                </label>
+                <label className="field">
+                  <span>Plot</span>
+                  <input
+                    className="input"
+                    type="text"
+                    value={plot}
+                    onChange={(e) => setPlot(e.target.value)}
+                    placeholder="North Block, Greenhouse 2…"
+                  />
+                </label>
+                <label className="field">
+                  <span>Sprayed on</span>
+                  <input
+                    className="input"
+                    type="date"
+                    value={sprayDate}
+                    max={formatIsoDate(new Date())}
+                    onChange={(e) => setSprayDate(e.target.value)}
+                  />
+                </label>
               </div>
-              <div className="preview-metric">
-                <span className="metric-label">EU / US Export MRL</span>
-                <strong>
-                  {matchedProduct.markets.euExportAllowed ? 'EU OK' : 'EU Hold'} •{' '}
-                  {matchedProduct.markets.usEpaAllowed ? 'US OK' : 'US Hold'}
-                </strong>
-              </div>
-              <div className="preview-metric highlight">
-                <span className="metric-label">
-                  <Calendar size={13} /> Safe to Harvest From
-                </span>
-                <strong>{formatDisplayDate(safetyPreview.safeHarvestDate)}</strong>
+
+              {draft.additionalItems && draft.additionalItems.length > 0 && (
+                <div className="field">
+                  <span>Also in this note ({draft.additionalItems.length})</span>
+                  <ul className="split-list">
+                    {draft.additionalItems.map((it, idx) => (
+                      <li key={idx}>
+                        <strong>{it.productText || it.matchedProductId || 'Unknown product'}</strong>
+                        <span className="muted">
+                          {it.crop} · {it.plot} · {formatDisplayDate(it.sprayDate)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {matchedProduct?.restrictedWarning && (
+                <div className="alert alert-danger">
+                  <ShieldAlert size={18} />
+                  <div className="alert-body">
+                    <span>
+                      <strong>Export warning:</strong> {matchedProduct.restrictedWarning}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {safetyPreview && matchedProduct && (
+                <div className="verdict">
+                  <span className="verdict-icon">
+                    <CalendarCheck size={24} />
+                  </span>
+                  <div>
+                    <span className="small muted">Safe to harvest from</span>
+                    <div className="verdict-date">{formatDisplayDate(safetyPreview.safeHarvestDate)}</div>
+                  </div>
+                  <div className="verdict-metrics">
+                    <div className="verdict-metric">
+                      <span>Label wait</span>
+                      <strong>{safetyPreview.phiDays} days</strong>
+                    </div>
+                    <div className="verdict-metric">
+                      <span>Keep people out</span>
+                      <strong>{safetyPreview.reiHours} hours</strong>
+                    </div>
+                    <div className="verdict-metric">
+                      <span>Export</span>
+                      <strong>
+                        {matchedProduct.markets.euExportAllowed ? 'EU ✓' : 'EU ✗'}{' '}
+                        {matchedProduct.markets.usEpaAllowed ? 'US ✓' : 'US ✗'}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="draft-foot">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleCaptureGps}
+                  title="Attach this field's GPS location to the record"
+                >
+                  <MapPin size={14} />
+                  {gpsCoords ? gpsCoords : 'Add location'}
+                </button>
+                <span className="spacer" />
+                <button type="button" className="btn btn-ghost" onClick={() => setDraft(null)}>
+                  <X size={16} />
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving || !matchedProduct || !crop.trim() || !plot.trim()}
+                  onClick={() => void handleConfirmSave()}
+                >
+                  <CheckCircle2 size={16} />
+                  {saving
+                    ? 'Saving…'
+                    : entryCount > 1
+                      ? `Confirm ${entryCount} entries`
+                      : 'Confirm & save'}
+                </button>
               </div>
             </div>
           )}
-
-          <div className="confirm-footer">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={handleCaptureGps}
-              title="Attach offline GPS field coordinates"
-            >
-              <MapPin size={14} />
-              {gpsCoords ? `GPS: ${gpsCoords}` : 'Pin Field GPS'}
-            </button>
-            <div style={{ flex: 1 }} />
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => setDraft(null)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={saving || !matchedProduct || !crop.trim() || !plot.trim()}
-              onClick={() => void handleConfirmSave()}
-            >
-              <CheckCircle2 size={16} />
-              {saving
-                ? 'Signing & Saving...'
-                : draft.additionalItems?.length
-                  ? `Confirm & Save ${1 + draft.additionalItems.length} Entries`
-                  : 'Confirm & Sign Record'}
-            </button>
-          </div>
         </div>
-      )}
-    </section>
+      </section>
+
+      <aside className="card">
+        <h2 className="card-title" style={{ marginBottom: 14 }}>
+          How it works
+        </h2>
+        <ol className="steps">
+          <li>
+            <div>
+              <strong>Say it your way</strong>
+              <span>
+                Gemini Nano reads your note on this device, even with no signal. Brand names, slang
+                and “yesterday” all work.
+              </span>
+            </div>
+          </li>
+          <li>
+            <div>
+              <strong>You check it</strong>
+              <span>Nothing goes in the diary until you confirm the product, crop, plot and date.</span>
+            </div>
+          </li>
+          <li>
+            <div>
+              <strong>The label sets the date</strong>
+              <span>
+                The safe-to-harvest date comes from the product's label waiting period, worked out
+                by plain code. The AI never decides it.
+              </span>
+            </div>
+          </li>
+          <li>
+            <div>
+              <strong>Hard notes go to the cloud</strong>
+              <span>
+                Mixed tank notes are split by Cloud Gemini when you have signal
+                {queuedCount > 0 ? `. ${queuedCount} note${queuedCount === 1 ? ' is' : 's are'} waiting now.` : '.'}
+              </span>
+            </div>
+          </li>
+        </ol>
+      </aside>
+    </div>
   );
 }

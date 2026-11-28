@@ -7,41 +7,48 @@ interface Props {
   compact?: boolean;
 }
 
+const CONFIG: Record<
+  InferenceRoute,
+  { full: string; compact: string; className: string; icon: typeof Cpu; tip: string }
+> = {
+  ON_DEVICE_FIREBASE: {
+    full: 'On-device · Gemini Nano via Firebase AI Logic',
+    compact: 'On-device',
+    className: 'route-nano',
+    icon: Cpu,
+    tip: 'Ran on this device with Gemini Nano (Firebase AI Logic, PREFER_ON_DEVICE). Nothing left the phone.',
+  },
+  ON_DEVICE_CHROME_API: {
+    full: 'On-device · Gemini Nano (Chrome)',
+    compact: 'On-device',
+    className: 'route-nano',
+    icon: Cpu,
+    tip: "Ran on this device through Chrome's built-in Prompt API. Nothing left the device.",
+  },
+  CLOUD_FIREBASE: {
+    full: 'Cloud · Gemini via Firebase AI Logic',
+    compact: 'Cloud',
+    className: 'route-cloud',
+    icon: Cloud,
+    tip: 'Sent to Cloud Gemini through Firebase AI Logic for a harder note or a longer task.',
+  },
+  DETERMINISTIC_FALLBACK: {
+    full: 'Offline rules engine',
+    compact: 'Offline rules',
+    className: 'route-fallback',
+    icon: ShieldCheck,
+    tip: 'No AI model was available, so plain matching rules read the note.',
+  },
+};
+
 export function RouteBadge({ route, latencyMs, compact = false }: Props) {
-  const config: Record<
-    InferenceRoute,
-    { label: string; className: string; icon: typeof Cpu }
-  > = {
-    ON_DEVICE_FIREBASE: {
-      label: compact ? 'On-Device (Nano)' : 'ON-DEVICE • GEMINI NANO (FIREBASE)',
-      className: 'route-badge route-nano',
-      icon: Cpu,
-    },
-    ON_DEVICE_CHROME_API: {
-      label: compact ? 'On-Device (Chrome)' : 'ON-DEVICE • GEMINI NANO (CHROME)',
-      className: 'route-badge route-nano',
-      icon: Cpu,
-    },
-    CLOUD_FIREBASE: {
-      label: compact ? 'Cloud Gemini' : 'CLOUD ESCALATION • GEMINI',
-      className: 'route-badge route-cloud',
-      icon: Cloud,
-    },
-    DETERMINISTIC_FALLBACK: {
-      label: compact ? 'Local Fallback' : 'OFFLINE • DETERMINISTIC ENGINE',
-      className: 'route-badge route-fallback',
-      icon: ShieldCheck,
-    },
-  };
-
-  const item = config[route];
+  const item = CONFIG[route];
   const Icon = item.icon;
-
   return (
-    <span className={item.className}>
+    <span className={`route-badge ${item.className}`} title={item.tip}>
       <Icon size={13} />
-      <span>{item.label}</span>
-      {typeof latencyMs === 'number' && <span className="route-ms">{latencyMs}ms</span>}
+      <span>{compact ? item.compact : item.full}</span>
+      {typeof latencyMs === 'number' && <span className="route-ms">{latencyMs} ms</span>}
     </span>
   );
 }

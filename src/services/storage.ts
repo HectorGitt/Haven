@@ -1,0 +1,226 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  orderBy,
+  query,
+  setDoc,
+  deleteDoc,
+} from 'firebase/firestore';
+import { ensureGrowerUid, getFirebaseRuntime } from './firebase';
+import { makeQuickSyncHash } from './telemetry';
+import { DEFAULT_PRODUCTS } from '../data/products';
+import { addDaysIso, computeSafetyIntervals, formatIsoDate } from '../engine/safetyMath';
+import type { QueuedEscalationItem, SprayRecord } from '../types';
+
+const LOCAL_STORAGE_KEY = 'harvestsafe_spray_records_v2';
+const ESCALATION_QUEUE_KEY = 'harvestsafe_escalation_queue_v1';
+
+export function loadLocalRecords(): SprayRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SprayRecord[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalRecords(records: SprayRecord[]): void {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadEscalationQueue(): QueuedEscalationItem[] {
+  try {
+    const raw = localStorage.getItem(ESCALATION_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as QueuedEscalationItem[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveEscalationQueue(items: QueuedEscalationItem[]): void {
+  try {
+    localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+/**
+ * Load spray records from user-isolated Firestore path `users/{uid}/spray_records`
+ * (with offline IndexedDB cache) when configured, otherwise from localStorage.
+ */
+export async function fetchAllRecords(): Promise<SprayRecord[]> {
+  const rt = getFirebaseRuntime();
+  const local = loadLocalRecords();
+
+  if (!rt.configured || !rt.db) {
+    return local;
+  }
+
+  try {
+    const uid = await ensureGrowerUid();
+    if (!uid) return local;
+
+    const q = query(
+      collection(rt.db, 'users', uid, 'spray_records'),
+      orderBy('sprayDate', 'desc')
+    );
+    const snap = await getDocs(q);
+    const remote: SprayRecord[] = snap.docs.map((d) => ({
+      ...(d.data() as SprayRecord),
+      id: d.id,
+      syncStatus: navigator.onLine ? 'synced' : 'pending_sync',
+    }));
+    if (remote.length > 0) {
+      saveLocalRecords(remote);
+      return remote;
+    }
+    return local;
+  } catch (err) {
+    console.warn('[HarvestSafe] Firestore read fell back to local cache:', err);
+    return local;
+  }
+}
+
+/**
+ * Save a grower-confirmed spray record to localStorage immediately
+ * and sync to `users/{uid}/spray_records/{id}` in Firestore.
+ */
+export async function persistSprayRecord(record: SprayRecord): Promise<SprayRecord> {
+  const rt = getFirebaseRuntime();
+  const syncedRecord: SprayRecord = {
+    ...record,
+    syncStatus: !rt.configured ? 'local_only' : navigator.onLine ? 'synced' : 'pending_sync',
+  };
+
+  const existing = loadLocalRecords().filter((r) => r.id !== syncedRecord.id);
+  const updated = [syncedRecord, ...existing].sort((a, b) =>
+    b.sprayDate.localeCompare(a.sprayDate)
+  );
+  saveLocalRecords(updated);
+
+  if (rt.configured && rt.db) {
+    try {
+      const uid = await ensureGrowerUid();
+      if (uid) {
+        await setDoc(doc(rt.db, 'users', uid, 'spray_records', syncedRecord.id), syncedRecord);
+      }
+    } catch (err) {
+      console.warn('[HarvestSafe] Firestore write queued/failed:', err);
+    }
+  }
+
+  return syncedRecord;
+}
+
+export async function removeSprayRecord(id: string): Promise<void> {
+  const updated = loadLocalRecords().filter((r) => r.id !== id);
+  saveLocalRecords(updated);
+
+  const rt = getFirebaseRuntime();
+  if (rt.configured && rt.db) {
+    try {
+      const uid = await ensureGrowerUid();
+      if (uid) {
+        await deleteDoc(doc(rt.db, 'users', uid, 'spray_records', id));
+      }
+    } catch (err) {
+      console.warn('[HarvestSafe] Firestore delete warning:', err);
+    }
+  }
+}
+
+/**
+ * Seed 3 realistic global demo plots (SAFE, WAIT, and MRL RESTRICTED).
+ */
+export function buildSampleDemoRecords(): SprayRecord[] {
+  const today = formatIsoDate(new Date());
+
+  const lambda = DEFAULT_PRODUCTS.find((p) => p.id === 'lambda-cyhalothrin')!;
+  const spinosad = DEFAULT_PRODUCTS.find((p) => p.id === 'spinosad')!;
+  const dichlorvos = DEFAULT_PRODUCTS.find((p) => p.id === 'dichlorvos')!;
+
+  const r1Date = addDaysIso(today, -2); // WAIT 3 days (5d PHI on tomato)
+  const r1Math = computeSafetyIntervals(lambda, 'tomato', r1Date, today);
+
+  const r2Date = addDaysIso(today, -10); // SAFE + EU/US/OMRI Organic Eligible (7d PHI on grape ended)
+  const r2Math = computeSafetyIntervals(spinosad, 'grape', r2Date, today);
+
+  const r3Date = addDaysIso(today, -4); // RESTRICTED (21d PHI + EU/EPA Export Ban Alert)
+  const r3Math = computeSafetyIntervals(dichlorvos, 'beans', r3Date, today);
+
+  const createdAt = new Date().toISOString();
+
+  return [
+    {
+      id: 'demo-1',
+      rawInput: 'Sprayed Karate Zeon on tomatoes two days ago, North Block.',
+      productId: lambda.id,
+      productName: 'Karate Zeon (lambda-cyhalothrin)',
+      activeIngredient: lambda.activeIngredient,
+      crop: 'tomato',
+      plot: 'North Block',
+      sprayDate: r1Date,
+      phiDays: r1Math.phiDays,
+      reiHours: r1Math.reiHours,
+      safeHarvestDate: r1Math.safeHarvestDate,
+      safeReentryIso: r1Math.safeReentryIso,
+      markets: lambda.markets,
+      confirmedByFarmer: true,
+      integrityHash: makeQuickSyncHash(`demo-1|${r1Date}|North Block`),
+      syncStatus: 'local_only',
+      inferenceRoute: 'ON_DEVICE_FIREBASE',
+      createdAt,
+    },
+    {
+      id: 'demo-2',
+      rawInput: 'Applied Entrust (Spinosad) on grapes in Vineyard B 10 days ago.',
+      productId: spinosad.id,
+      productName: 'Entrust (spinosad)',
+      activeIngredient: spinosad.activeIngredient,
+      crop: 'grape',
+      plot: 'Vineyard B',
+      sprayDate: r2Date,
+      phiDays: r2Math.phiDays,
+      reiHours: r2Math.reiHours,
+      safeHarvestDate: r2Math.safeHarvestDate,
+      safeReentryIso: r2Math.safeReentryIso,
+      markets: spinosad.markets,
+      confirmedByFarmer: true,
+      integrityHash: makeQuickSyncHash(`demo-2|${r2Date}|Vineyard B`),
+      syncStatus: 'local_only',
+      inferenceRoute: 'ON_DEVICE_FIREBASE',
+      createdAt,
+    },
+    {
+      id: 'demo-3',
+      rawInput: 'Applied DDVP on beans in Lot 3 four days ago.',
+      productId: dichlorvos.id,
+      productName: 'DDVP (dichlorvos)',
+      activeIngredient: dichlorvos.activeIngredient,
+      crop: 'beans',
+      plot: 'Lot 3',
+      sprayDate: r3Date,
+      phiDays: r3Math.phiDays,
+      reiHours: r3Math.reiHours,
+      safeHarvestDate: r3Math.safeHarvestDate,
+      safeReentryIso: r3Math.safeReentryIso,
+      markets: dichlorvos.markets,
+      restrictedWarning: dichlorvos.restrictedWarning,
+      confirmedByFarmer: true,
+      integrityHash: makeQuickSyncHash(`demo-3|${r3Date}|Lot 3`),
+      syncStatus: 'local_only',
+      inferenceRoute: 'ON_DEVICE_FIREBASE',
+      createdAt,
+    },
+  ];
+}

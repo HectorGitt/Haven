@@ -1,0 +1,452 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Sprout,
+  Wifi,
+  WifiOff,
+  Cpu,
+  BookOpen,
+  FileCheck2,
+  FlaskConical,
+  Database,
+  Globe,
+  Download,
+  Users,
+  CheckCircle2,
+} from 'lucide-react';
+import { DEFAULT_PRODUCTS } from './data/products';
+import { REGION_LIST, REGION_PACKS } from './data/regions';
+import { getFirebaseRuntime, syncRemoteConfigProducts } from './services/firebase';
+import {
+  detectChromeNano,
+  initializeChromeNanoModel,
+  parseSprayEntryHybrid,
+  type NanoCapabilities,
+} from './services/hybridAi';
+import { computeRecordIntegrityHash } from './services/telemetry';
+import { computeSafetyIntervals } from './engine/safetyMath';
+import {
+  buildSampleDemoRecords,
+  fetchAllRecords,
+  loadEscalationQueue,
+  persistSprayRecord,
+  removeSprayRecord,
+  saveEscalationQueue,
+  saveLocalRecords,
+} from './services/storage';
+import type {
+  ProductEntry,
+  QueuedEscalationItem,
+  RegionId,
+  SprayRecord,
+} from './types';
+import { SprayLogger } from './components/SprayLogger';
+import { PlotDashboard } from './components/PlotDashboard';
+import { BuyerReport } from './components/BuyerReport';
+import { TestHarness } from './components/TestHarness';
+import { CoopHub } from './components/CoopHub';
+import { HybridTelemetryBar } from './components/HybridTelemetryBar';
+
+type Tab = 'diary' | 'coop' | 'report' | 'benchmark' | 'products';
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<Tab>('diary');
+  const [regionId, setRegionId] = useState<RegionId>('global_gap');
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [products, setProducts] = useState<ProductEntry[]>(DEFAULT_PRODUCTS);
+  const [productSource, setProductSource] = useState<'remote_config' | 'bundled_default'>(
+    'bundled_default'
+  );
+  const [records, setRecords] = useState<SprayRecord[]>([]);
+  const [escalationQueue, setEscalationQueue] = useState<QueuedEscalationItem[]>(() =>
+    loadEscalationQueue()
+  );
+  const [syncBanner, setSyncBanner] = useState<string | null>(null);
+  const [nanoCap, setNanoCap] = useState<NanoCapabilities>({
+    status: 'unavailable',
+    apiVariant: 'none',
+  });
+  const [downloadingNano, setDownloadingNano] = useState(false);
+  const [nanoProgress, setNanoProgress] = useState<number | null>(null);
+
+  const firebaseRt = getFirebaseRuntime();
+  const activeRegion = REGION_PACKS[regionId];
+
+  const handleSaveRecord = useCallback(async (record: SprayRecord) => {
+    const saved = await persistSprayRecord(record);
+    setRecords((prev) =>
+      [saved, ...prev.filter((r) => r.id !== saved.id)].sort((a, b) =>
+        b.sprayDate.localeCompare(a.sprayDate)
+      )
+    );
+  }, []);
+
+  /**
+   * Automatic Dead-Zone -> Online Cloud Escalation processor:
+   * Resolves queued ambiguous/tank-mix notes via Cloud Gemini when signal returns.
+   */
+  const processOfflineEscalationQueue = useCallback(async () => {
+    const current = loadEscalationQueue();
+    const pending = current.filter((q) => q.status === 'queued_offline');
+    if (pending.length === 0 || !navigator.onLine) return;
+
+    let resolvedCount = 0;
+    const updatedQueue = [...current];
+
+    for (const item of pending) {
+      const parsed = await parseSprayEntryHybrid(item.rawInput, products, {
+        forceCloud: true,
+      });
+
+      const allItems = [
+        {
+          productText: parsed.productText,
+          matchedProductId: parsed.matchedProductId,
+          crop: parsed.crop,
+          plot: parsed.plot,
+          sprayDate: parsed.sprayDate,
+        },
+        ...(parsed.additionalItems ?? []),
+      ];
+
+      for (let i = 0; i < allItems.length; i++) {
+        const entry = allItems[i];
+        const prod = products.find((p) => p.id === entry.matchedProductId);
+        if (!prod || entry.crop === 'unknown') continue;
+        const createdAt = new Date().toISOString();
+        const math = computeSafetyIntervals(prod, entry.crop, entry.sprayDate);
+        const integrityHash = await computeRecordIntegrityHash({
+          productId: prod.id,
+          crop: entry.crop,
+          plot: entry.plot,
+          sprayDate: entry.sprayDate,
+          safeHarvestDate: math.safeHarvestDate,
+          createdAt,
+        });
+        await handleSaveRecord({
+          id: `cloud-audit-${Date.now()}-${i}`,
+          rawInput: item.rawInput,
+          productId: prod.id,
+          productName: `${prod.commonBrands[0]} (${prod.id})`,
+          activeIngredient: prod.activeIngredient,
+          crop: entry.crop,
+          plot: entry.plot,
+          sprayDate: entry.sprayDate,
+          phiDays: math.phiDays,
+          reiHours: math.reiHours,
+          safeHarvestDate: math.safeHarvestDate,
+          safeReentryIso: math.safeReentryIso,
+          markets: prod.markets,
+          restrictedWarning: prod.restrictedWarning,
+          confirmedByFarmer: true,
+          integrityHash,
+          syncStatus: 'synced',
+          inferenceRoute: parsed.telemetry.route,
+          createdAt,
+        });
+        resolvedCount++;
+      }
+
+      const idx = updatedQueue.findIndex((q) => q.id === item.id);
+      if (idx !== -1) {
+        updatedQueue[idx] = {
+          ...updatedQueue[idx],
+          status: 'resolved',
+          resolvedItems: allItems,
+          resolvedAt: new Date().toISOString(),
+        };
+      }
+    }
+
+    saveEscalationQueue(updatedQueue);
+    setEscalationQueue(updatedQueue);
+    if (resolvedCount > 0) {
+      setSyncBanner(
+        `Signal restored — Cloud Gemini audited & split ${pending.length} queued offline note(s) into ${resolvedCount} verified plot record(s).`
+      );
+    }
+  }, [handleSaveRecord, products]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void processOfflineEscalationQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    void detectChromeNano().then(setNanoCap);
+    void fetchAllRecords().then(setRecords);
+    void syncRemoteConfigProducts().then((res) => {
+      setProducts(res.products);
+      setProductSource(res.source);
+    });
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [processOfflineEscalationQueue]);
+
+  async function handleDownloadNano() {
+    setDownloadingNano(true);
+    setNanoProgress(0);
+    try {
+      const updated = await initializeChromeNanoModel((pct) => setNanoProgress(pct));
+      setNanoCap(updated);
+    } catch (err) {
+      console.warn('[HarvestSafe] Nano download failed:', err);
+    } finally {
+      setDownloadingNano(false);
+    }
+  }
+
+  function handleQueueOfflineEscalation(item: QueuedEscalationItem) {
+    const next = [item, ...escalationQueue];
+    saveEscalationQueue(next);
+    setEscalationQueue(next);
+  }
+
+  async function handleDeleteRecord(id: string) {
+    await removeSprayRecord(id);
+    setRecords((prev) => prev.filter((r) => r.id !== id));
+  }
+
+  function handleLoadDemoData() {
+    const demo = buildSampleDemoRecords();
+    saveLocalRecords(demo);
+    setRecords(demo);
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="app-header no-print">
+        <div className="brand">
+          <div className="brand-icon">
+            <Sprout size={22} />
+          </div>
+          <div>
+            <h1>Haven</h1>
+            <p>Global Offline Spray Diary, PHI &amp; Export MRL Compliance</p>
+          </div>
+        </div>
+
+        <div className="status-pills">
+          <label className="region-pill" title="Switch regional brand aliases & market compliance pack">
+            <Globe size={13} />
+            <select
+              value={regionId}
+              onChange={(e) => setRegionId(e.target.value as RegionId)}
+              aria-label="Regional market standard"
+            >
+              {REGION_LIST.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <span className={`env-pill ${isOnline ? 'pill-online' : 'pill-offline'}`}>
+            {isOnline ? <Wifi size={13} /> : <WifiOff size={13} />}
+            {isOnline ? 'Online' : 'Offline Mode'}
+          </span>
+
+          {nanoCap.status === 'downloadable' || nanoCap.status === 'downloading' || downloadingNano ? (
+            <button
+              type="button"
+              className="env-pill pill-nano-download"
+              disabled={downloadingNano}
+              onClick={() => void handleDownloadNano()}
+              title="Click to download and activate Chrome's built-in Gemini Nano model"
+            >
+              <Download size={13} />
+              {downloadingNano
+                ? `Downloading Nano${nanoProgress !== null ? ` (${nanoProgress}%)` : '...'}`
+                : 'Click to Download Gemini Nano'}
+            </button>
+          ) : (
+            <span
+              className={`env-pill ${
+                nanoCap.status === 'available' ? 'pill-nano-ready' : 'pill-nano-off'
+              }`}
+              title="Chrome Built-in Gemini Nano status"
+            >
+              <Cpu size={13} />
+              {nanoCap.status === 'available'
+                ? `Gemini Nano Ready (${nanoCap.apiVariant})`
+                : 'Nano Unavailable (Fallback)'}
+            </span>
+          )}
+
+          <span
+            className={`env-pill ${firebaseRt.configured ? 'pill-fb-on' : 'pill-fb-demo'}`}
+            title="Firebase AI Logic + Firestore + Remote Config"
+          >
+            <Database size={13} />
+            {firebaseRt.configured ? 'Firebase Connected' : 'Local Demo Mode'}
+          </span>
+        </div>
+      </header>
+
+      <HybridTelemetryBar
+        queue={escalationQueue}
+        isOnline={isOnline}
+        onProcessQueue={processOfflineEscalationQueue}
+      />
+
+      {syncBanner && (
+        <div className="sync-banner no-print">
+          <CheckCircle2 size={16} />
+          <span>{syncBanner}</span>
+          <button type="button" onClick={() => setSyncBanner(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <nav className="tab-nav no-print">
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'diary' ? 'active' : ''}`}
+          onClick={() => setActiveTab('diary')}
+        >
+          <BookOpen size={16} />
+          Grower Diary
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'coop' ? 'active' : ''}`}
+          onClick={() => setActiveTab('coop')}
+        >
+          <Users size={16} />
+          Coop / Packhouse Gate
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'report' ? 'active' : ''}`}
+          onClick={() => setActiveTab('report')}
+        >
+          <FileCheck2 size={16} />
+          QR Harvest Passport
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'benchmark' ? 'active' : ''}`}
+          onClick={() => setActiveTab('benchmark')}
+        >
+          <FlaskConical size={16} />
+          Global 25-Test Harness
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'products' ? 'active' : ''}`}
+          onClick={() => setActiveTab('products')}
+        >
+          <Database size={16} />
+          PHI &amp; MRL Table ({products.length})
+        </button>
+      </nav>
+
+      <main className="app-main">
+        {activeTab === 'diary' && (
+          <div className="diary-layout">
+            <SprayLogger
+              products={products}
+              region={activeRegion}
+              isOnline={isOnline}
+              onSaveRecord={handleSaveRecord}
+              onQueueOfflineEscalation={handleQueueOfflineEscalation}
+            />
+            <PlotDashboard
+              records={records}
+              onDeleteRecord={handleDeleteRecord}
+              onLoadDemoData={handleLoadDemoData}
+            />
+          </div>
+        )}
+
+        {activeTab === 'coop' && <CoopHub userRecords={records} />}
+
+        {activeTab === 'report' && (
+          <BuyerReport records={records} region={activeRegion} isOnline={isOnline} />
+        )}
+
+        {activeTab === 'benchmark' && <TestHarness products={products} />}
+
+        {activeTab === 'products' && (
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h2>Global Active Ingredient PHI, REI &amp; MRL Table ({products.length} Products)</h2>
+                <p className="muted">
+                  Active Pack: <strong>{activeRegion.standardName}</strong> • Source:{' '}
+                  <strong>
+                    {productSource === 'remote_config'
+                      ? 'Firebase Remote Config (Live)'
+                      : 'Bundled Offline Reference'}
+                  </strong>
+                  . Records only—never recommends chemicals or dosages.
+                </p>
+              </div>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Global &amp; Regional Trade Brands</th>
+                    <th>Active Ingredient</th>
+                    <th>WHO</th>
+                    <th>PHI / REI</th>
+                    <th>Destination MRLs</th>
+                    <th>Crop-Specific PHIs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <strong>{p.commonBrands.join(', ')}</strong>
+                        <div className="muted-sm">{p.category}</div>
+                      </td>
+                      <td>{p.activeIngredient}</td>
+                      <td>
+                        <span className={`who-pill who-${p.whoClass.toLowerCase()}`}>
+                          {p.whoClass}
+                        </span>
+                      </td>
+                      <td>
+                        <strong>{p.defaultPhiDays}d</strong> / {p.reiHours}h
+                      </td>
+                      <td>
+                        <div className="market-badges">
+                          <span className={`mrl-chip ${p.markets.euExportAllowed ? 'mrl-ok' : 'mrl-hold'}`}>
+                            {p.markets.euExportAllowed ? 'EU OK' : 'EU Hold'}
+                          </span>
+                          <span className={`mrl-chip ${p.markets.usEpaAllowed ? 'mrl-ok' : 'mrl-hold'}`}>
+                            {p.markets.usEpaAllowed ? 'US OK' : 'US Hold'}
+                          </span>
+                          {p.markets.omriOrganic && (
+                            <span className="mrl-chip mrl-organic">OMRI</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="muted-sm">
+                        {Object.entries(p.cropPhiDays)
+                          .map(([c, d]) => `${c}: ${d}d`)
+                          .join(' • ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+export default App;

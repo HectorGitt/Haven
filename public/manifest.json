@@ -1,0 +1,10 @@
+{
+  "name": "Haven — Offline Spray Diary & PHI Compliance",
+  "short_name": "Haven",
+  "description": "Global offline-first farm spray diary, Pre-Harvest Interval (PHI), and export MRL compliance tracker.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8f5",
+  "theme_color": "#14532d",
+  "icons": []
+}

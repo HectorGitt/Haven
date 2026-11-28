@@ -231,7 +231,18 @@ export function App() {
   // Load once on start-up.
   useEffect(() => {
     void detectChromeNano().then(setNanoCap);
-    void fetchAllRecords().then(setRecords);
+    // Merge rather than replace: the farmer may have logged a spray or loaded sample plots
+    // before this (network) read finished, and those must not vanish.
+    void fetchAllRecords().then((fetched) =>
+      setRecords((prev) => {
+        if (prev.length === 0) return fetched;
+        const byId = new Map(fetched.map((r) => [r.id, r]));
+        for (const r of prev) byId.set(r.id, r);
+        const merged = [...byId.values()].sort((a, b) => b.sprayDate.localeCompare(a.sprayDate));
+        saveLocalRecords(merged);
+        return merged;
+      })
+    );
     void syncRemoteConfigProducts().then((res) => {
       setProducts(res.products);
       setProductSource(res.source);

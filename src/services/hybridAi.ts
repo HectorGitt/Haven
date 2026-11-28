@@ -7,6 +7,7 @@ import {
 import { getFirebaseRuntime } from './firebase';
 import { recordTelemetryEvent } from './telemetry';
 import {
+  findMentionedProducts,
   formatIsoDate,
   matchProductFromTable,
   normalizeCropName,
@@ -273,13 +274,7 @@ function deterministicParseFallback(
     detectedLanguage = 'pt';
   }
 
-  const matchedProducts: ProductEntry[] = [];
-  for (const p of products) {
-    const terms = [p.id, ...p.aliases, ...p.commonBrands.map((b) => b.toLowerCase())];
-    if (terms.some((t) => lower.includes(t.toLowerCase()))) {
-      matchedProducts.push(p);
-    }
-  }
+  const matchedProducts: ProductEntry[] = findMentionedProducts(lower, products);
 
   let primaryProduct: ProductEntry | null = matchedProducts[0] ?? null;
   if (!primaryProduct) {
@@ -526,7 +521,11 @@ export async function parseSprayEntryHybrid(
     const obj = safeParseJsonObject(rawModelText);
     if (obj) {
       const productText = String(obj.productText ?? '').trim();
-      const matched = matchProductFromTable(productText || rawInput, products);
+      // No product named by the model: accept only a product the note names outright.
+      // Typo-matching a whole sentence once turned "supply shed" into Ridomil.
+      const matched = productText
+        ? matchProductFromTable(productText, products)
+        : (findMentionedProducts(rawInput, products)[0] ?? null);
       const crop = normalizeCropName(String(obj.crop ?? 'unknown'));
       const plot = String(obj.plot ?? 'Main Plot').trim() || 'Main Plot';
 

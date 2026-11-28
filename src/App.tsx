@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sprout,
   Wifi,
@@ -45,6 +45,7 @@ import { BuyerReport } from './components/BuyerReport';
 import { TestHarness } from './components/TestHarness';
 import { CoopHub } from './components/CoopHub';
 import { HybridTelemetryBar } from './components/HybridTelemetryBar';
+import { ReviewQueue } from './components/ReviewQueue';
 
 type Tab = 'diary' | 'coop' | 'report' | 'benchmark' | 'products';
 
@@ -86,88 +87,150 @@ export function App() {
    * Automatic Dead-Zone -> Online Cloud Escalation processor:
    * Resolves queued ambiguous/tank-mix notes via Cloud Gemini when signal returns.
    */
+  const processingQueueRef = useRef(false);
+  const productsRef = useRef(products);
+  productsRef.current = products;
+
+  const updateQueue = useCallback(
+    (fn: (q: QueuedEscalationItem[]) => QueuedEscalationItem[]) => {
+      const next = fn(loadEscalationQueue());
+      saveEscalationQueue(next);
+      setEscalationQueue(next);
+    },
+    []
+  );
+
+  /**
+   * Dead-zone -> online escalation: when signal returns, each queued note is sent to
+   * Cloud Gemini (ONLY_IN_CLOUD) to be split into separate entries. The results wait
+   * for the grower to confirm; nothing is written to the diary automatically.
+   */
   const processOfflineEscalationQueue = useCallback(async () => {
-    const current = loadEscalationQueue();
-    const pending = current.filter((q) => q.status === 'queued_offline');
-    if (pending.length === 0 || !navigator.onLine) return;
+    if (processingQueueRef.current || !navigator.onLine) return;
+    const pending = loadEscalationQueue().filter((q) => q.status === 'queued_offline');
+    if (pending.length === 0) return;
 
-    let resolvedCount = 0;
-    const updatedQueue = [...current];
-
-    for (const item of pending) {
-      const parsed = await parseSprayEntryHybrid(item.rawInput, products, {
-        forceCloud: true,
-      });
-
-      const allItems = [
-        {
-          productText: parsed.productText,
-          matchedProductId: parsed.matchedProductId,
-          crop: parsed.crop,
-          plot: parsed.plot,
-          sprayDate: parsed.sprayDate,
-        },
-        ...(parsed.additionalItems ?? []),
-      ];
-
-      for (let i = 0; i < allItems.length; i++) {
-        const entry = allItems[i];
-        const prod = products.find((p) => p.id === entry.matchedProductId);
-        if (!prod || entry.crop === 'unknown') continue;
-        const createdAt = new Date().toISOString();
-        const math = computeSafetyIntervals(prod, entry.crop, entry.sprayDate);
-        const integrityHash = await computeRecordIntegrityHash({
-          productId: prod.id,
-          crop: entry.crop,
-          plot: entry.plot,
-          sprayDate: entry.sprayDate,
-          safeHarvestDate: math.safeHarvestDate,
-          createdAt,
+    processingQueueRef.current = true;
+    let audited = 0;
+    let entries = 0;
+    let failed = 0;
+    try {
+      for (const item of pending) {
+        const parsed = await parseSprayEntryHybrid(item.rawInput, productsRef.current, {
+          forceCloud: true,
         });
-        await handleSaveRecord({
-          id: `cloud-audit-${Date.now()}-${i}`,
-          rawInput: item.rawInput,
-          productId: prod.id,
-          productName: `${prod.commonBrands[0]} (${prod.id})`,
-          activeIngredient: prod.activeIngredient,
-          crop: entry.crop,
-          plot: entry.plot,
-          sprayDate: entry.sprayDate,
-          phiDays: math.phiDays,
-          reiHours: math.reiHours,
-          safeHarvestDate: math.safeHarvestDate,
-          safeReentryIso: math.safeReentryIso,
-          markets: prod.markets,
-          restrictedWarning: prod.restrictedWarning,
-          confirmedByFarmer: true,
-          integrityHash,
-          syncStatus: 'synced',
-          inferenceRoute: parsed.telemetry.route,
-          createdAt,
-        });
-        resolvedCount++;
+        // Only accept a real cloud answer. A local fallback is not an audit.
+        if (parsed.telemetry.route !== 'CLOUD_FIREBASE') {
+          failed++;
+          continue;
+        }
+        const allItems = [
+          {
+            productText: parsed.productText,
+            matchedProductId: parsed.matchedProductId,
+            crop: parsed.crop,
+            plot: parsed.plot,
+            sprayDate: parsed.sprayDate,
+          },
+          ...(parsed.additionalItems ?? []),
+        ];
+        audited++;
+        entries += allItems.length;
+        updateQueue((q) =>
+          q.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  status: 'awaiting_review',
+                  resolvedItems: allItems,
+                  resolvedAt: new Date().toISOString(),
+                }
+              : x
+          )
+        );
       }
-
-      const idx = updatedQueue.findIndex((q) => q.id === item.id);
-      if (idx !== -1) {
-        updatedQueue[idx] = {
-          ...updatedQueue[idx],
-          status: 'resolved',
-          resolvedItems: allItems,
-          resolvedAt: new Date().toISOString(),
-        };
-      }
+    } finally {
+      processingQueueRef.current = false;
     }
 
-    saveEscalationQueue(updatedQueue);
-    setEscalationQueue(updatedQueue);
-    if (resolvedCount > 0) {
+    if (audited > 0) {
       setSyncBanner(
-        `Signal restored — Cloud Gemini audited & split ${pending.length} queued offline note(s) into ${resolvedCount} verified plot record(s).`
+        `Signal restored: Cloud Gemini split ${audited} offline note(s) into ${entries} entr${entries === 1 ? 'y' : 'ies'}. Review and confirm them below.`
+      );
+    } else if (failed > 0) {
+      setSyncBanner(
+        `Back online, but Cloud Gemini could not be reached. ${failed} note(s) stay queued and will retry.`
       );
     }
-  }, [handleSaveRecord, products]);
+  }, [updateQueue]);
 
+  async function handleConfirmQueuedEntry(queueId: string, index: number) {
+    const item = loadEscalationQueue().find((q) => q.id === queueId);
+    const entry = item?.resolvedItems?.[index];
+    if (!item || !entry) return;
+    const prod = products.find((p) => p.id === entry.matchedProductId);
+    if (!prod || entry.crop === 'unknown') return;
+
+    const createdAt = new Date().toISOString();
+    const math = computeSafetyIntervals(prod, entry.crop, entry.sprayDate);
+    const integrityHash = await computeRecordIntegrityHash({
+      productId: prod.id,
+      crop: entry.crop,
+      plot: entry.plot,
+      sprayDate: entry.sprayDate,
+      safeHarvestDate: math.safeHarvestDate,
+      createdAt,
+    });
+    await handleSaveRecord({
+      id: `cloud-audit-${Date.now()}-${index}`,
+      rawInput: item.rawInput,
+      productId: prod.id,
+      productName: `${prod.commonBrands[0]} (${prod.id})`,
+      activeIngredient: prod.activeIngredient,
+      crop: entry.crop,
+      plot: entry.plot,
+      sprayDate: entry.sprayDate,
+      phiDays: math.phiDays,
+      reiHours: math.reiHours,
+      safeHarvestDate: math.safeHarvestDate,
+      safeReentryIso: math.safeReentryIso,
+      markets: prod.markets,
+      restrictedWarning: prod.restrictedWarning,
+      confirmedByFarmer: true,
+      integrityHash,
+      syncStatus: 'pending_sync', // persistSprayRecord sets the real value
+      inferenceRoute: 'CLOUD_FIREBASE',
+      createdAt,
+    });
+    removeQueuedEntry(queueId, index, true);
+  }
+
+  function removeQueuedEntry(queueId: string, index: number, confirmed: boolean) {
+    updateQueue((q) =>
+      q.map((x) => {
+        if (x.id !== queueId) return x;
+        const rest = (x.resolvedItems ?? []).filter((_, i) => i !== index);
+        return {
+          ...x,
+          resolvedItems: rest,
+          confirmedCount: (x.confirmedCount ?? 0) + (confirmed ? 1 : 0),
+          status: rest.length === 0 ? 'resolved' : x.status,
+        };
+      })
+    );
+  }
+
+  // Load once on start-up.
+  useEffect(() => {
+    void detectChromeNano().then(setNanoCap);
+    void fetchAllRecords().then(setRecords);
+    void syncRemoteConfigProducts().then((res) => {
+      setProducts(res.products);
+      setProductSource(res.source);
+    });
+  }, []);
+
+  // Track connectivity; process the queue when signal returns (and on start-up if online).
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
@@ -176,14 +239,7 @@ export function App() {
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-
-    void detectChromeNano().then(setNanoCap);
-    void fetchAllRecords().then(setRecords);
-    void syncRemoteConfigProducts().then((res) => {
-      setProducts(res.products);
-      setProductSource(res.source);
-    });
-
+    void processOfflineEscalationQueue();
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
@@ -204,9 +260,9 @@ export function App() {
   }
 
   function handleQueueOfflineEscalation(item: QueuedEscalationItem) {
-    const next = [item, ...escalationQueue];
-    saveEscalationQueue(next);
-    setEscalationQueue(next);
+    updateQueue((q) => [item, ...q]);
+    // If there is signal already, audit straight away.
+    if (navigator.onLine) void processOfflineEscalationQueue();
   }
 
   async function handleDeleteRecord(id: string) {
@@ -359,6 +415,12 @@ export function App() {
               isOnline={isOnline}
               onSaveRecord={handleSaveRecord}
               onQueueOfflineEscalation={handleQueueOfflineEscalation}
+            />
+            <ReviewQueue
+              queue={escalationQueue}
+              products={products}
+              onConfirm={handleConfirmQueuedEntry}
+              onDiscard={(id, idx) => removeQueuedEntry(id, idx, false)}
             />
             <PlotDashboard
               records={records}

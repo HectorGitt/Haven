@@ -92,8 +92,15 @@ export interface QueuedEscalationItem {
   rawInput: string;
   createdAt: string;
   provisionalDraft: ParsedSprayDraft;
-  status: 'queued_offline' | 'resolving' | 'resolved';
+  /**
+   * queued_offline  → waiting for signal
+   * awaiting_review → Cloud Gemini split the note; the grower must confirm each entry
+   * resolved        → every entry confirmed or discarded by the grower
+   */
+  status: 'queued_offline' | 'resolving' | 'awaiting_review' | 'resolved';
   resolvedItems?: ExtractedSprayItem[];
+  /** How many entries the grower confirmed and saved from this note. */
+  confirmedCount?: number;
   resolvedAt?: string;
 }
 

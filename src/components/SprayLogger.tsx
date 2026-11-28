@@ -132,7 +132,7 @@ export function SprayLogger({
     };
     onQueueOfflineEscalation(item);
     setQueuedNotice(
-      'Queued for Automatic Cloud Gemini Audit — will escalate & split automatically as soon as connectivity returns.'
+      'Queued for Cloud Gemini audit. When signal returns it will be split into separate entries for you to review and confirm.'
     );
   }
 

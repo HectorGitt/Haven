@@ -1157,3 +1157,61 @@ body {
     padding: 0;
   }
 }
+
+/* Review queue: cloud-audited offline notes awaiting grower confirmation */
+.review-queue {
+  border-color: var(--cloud);
+  box-shadow: 0 0 0 3px var(--cloud-soft);
+}
+.review-queue h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--cloud);
+}
+.review-note + .review-note {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.review-raw {
+  margin: 0 0 0.6rem;
+  font-style: italic;
+}
+.review-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.review-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.review-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.review-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--amber);
+  font-size: 0.85rem;
+}
+.review-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}

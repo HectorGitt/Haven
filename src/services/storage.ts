@@ -102,20 +102,34 @@ export async function persistSprayRecord(record: SprayRecord): Promise<SprayReco
     syncStatus: !rt.configured ? 'local_only' : navigator.onLine ? 'synced' : 'pending_sync',
   };
 
-  const existing = loadLocalRecords().filter((r) => r.id !== syncedRecord.id);
-  const updated = [syncedRecord, ...existing].sort((a, b) =>
-    b.sprayDate.localeCompare(a.sprayDate)
-  );
-  saveLocalRecords(updated);
+  const saveLocally = (rec: SprayRecord) => {
+    const existing = loadLocalRecords().filter((r) => r.id !== rec.id);
+    saveLocalRecords([rec, ...existing].sort((a, b) => b.sprayDate.localeCompare(a.sprayDate)));
+  };
+  saveLocally(syncedRecord);
 
   if (rt.configured && rt.db) {
     try {
       const uid = await ensureGrowerUid();
       if (uid) {
-        await setDoc(doc(rt.db, 'users', uid, 'spray_records', syncedRecord.id), syncedRecord);
+        const write = setDoc(
+          doc(rt.db, 'users', uid, 'spray_records', syncedRecord.id),
+          syncedRecord
+        );
+        if (!navigator.onLine) {
+          // setDoc only resolves on server ack. Offline, Firestore keeps the write in its
+          // IndexedDB queue and sends it later, so don't block the save on it.
+          write.catch((err) => console.warn('[HarvestSafe] Queued Firestore write failed:', err));
+          return syncedRecord;
+        }
+        await write;
       }
     } catch (err) {
-      console.warn('[HarvestSafe] Firestore write queued/failed:', err);
+      // Never show "synced" for a record the server refused.
+      console.warn('[HarvestSafe] Firestore write failed:', err);
+      const pending: SprayRecord = { ...syncedRecord, syncStatus: 'pending_sync' };
+      saveLocally(pending);
+      return pending;
     }
   }
 

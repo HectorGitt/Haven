@@ -103,6 +103,9 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   let db: Firestore | null = null;
   try {
     db = initializeFirestore(app, {
+      // Optional record fields (restrictedWarning, safeReentryIso…) are often undefined;
+      // without this every such write throws and the record never syncs.
+      ignoreUndefinedProperties: true,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),

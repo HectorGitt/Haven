@@ -90,11 +90,16 @@ export function getFirebaseRuntime(): FirebaseRuntime {
       (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
         registeredToken || true;
     }
-    const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || 'debug-placeholder-key';
-    appCheck = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(siteKey),
-      isTokenAutoRefreshEnabled: true,
-    });
+    const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
+    if (siteKey || debugMode) {
+      // In debug mode the provider is never called, so a placeholder key is fine there.
+      appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(siteKey || 'debug-placeholder-key'),
+        isTokenAutoRefreshEnabled: true,
+      });
+    } else {
+      console.warn('[HarvestSafe] App Check skipped: no reCAPTCHA Enterprise site key in this build.');
+    }
   } catch (err) {
     console.warn('[HarvestSafe] App Check init warning:', err);
   }

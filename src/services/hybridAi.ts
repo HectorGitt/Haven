@@ -749,6 +749,17 @@ Answer:`;
 /**
  * Cloud Escalation feature: Executive Buyer / Cooperative Audit Summary (`ONLY_IN_CLOUD`).
  */
+/** The summary is shown as plain text on the passport, so drop any markdown the model adds. */
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/^#{1,6}\s+.*$/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/^\s*[-*]\s+/gm, '')
+    .replace(/\s*\n\s*/g, ' ')
+    .trim();
+}
+
 export async function generateBuyerComplianceSummary(
   records: SprayRecord[],
   farmName: string
@@ -773,6 +784,7 @@ Highlight:
 2. Which blocks/plots have cleared their Pre-Harvest Interval (PHI) and are ready for market.
 3. Any plots in mandatory waiting windows or flagged for EU/EPA export Maximum Residue Limit (MRL) holds.
 Do not invent data or recommend chemicals.
+Write plain text only: no markdown, no heading, no bullet points, at most 120 words.
 
 Records:
 ${tableLines}`;
@@ -796,7 +808,7 @@ ${tableLines}`;
         timestamp: new Date().toISOString(),
       });
       return {
-        summary: res.response.text().trim(),
+        summary: stripMarkdown(res.response.text()),
         route: 'CLOUD_FIREBASE',
         latencyMs,
       };

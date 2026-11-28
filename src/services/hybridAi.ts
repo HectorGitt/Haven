@@ -6,6 +6,7 @@ import {
 } from 'firebase/ai';
 import { getFirebaseRuntime } from './firebase';
 import { recordTelemetryEvent } from './telemetry';
+import { detectLanguage, EXPIRY_PATTERN, mapModelOutput } from '../engine/extraction';
 import {
   findMentionedProducts,
   formatIsoDate,
@@ -42,39 +43,19 @@ interface ChromeLanguageModelGlobal {
  * for guaranteed valid JSON output from Gemini Nano on-device.
  */
 const NANO_JSON_SCHEMA = {
+  // Deliberately small. On a CPU-only laptop Nano spends most of its time writing tokens,
+  // and the fields we dropped were the ones it got wrong: it copied the main spray into
+  // additionalItems, always said "high" confidence and wrote filler ambiguity notes.
+  // Code now does language, dates and expiry; splitting multi-product notes is the cloud's job.
   type: 'object',
   properties: {
-    detectedLanguage: { type: 'string' },
     productText: { type: 'string' },
     crop: { type: 'string' },
     plot: { type: 'string' },
     sprayDate: { type: 'string' },
-    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     multipleProductsOrAmbiguous: { type: 'boolean' },
-    expiryFlagged: { type: 'boolean' },
-    ambiguityNote: { type: 'string' },
-    additionalItems: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          productText: { type: 'string' },
-          crop: { type: 'string' },
-          plot: { type: 'string' },
-          sprayDate: { type: 'string' },
-        },
-        required: ['productText', 'crop', 'plot', 'sprayDate'],
-      },
-    },
   },
-  required: [
-    'productText',
-    'crop',
-    'plot',
-    'sprayDate',
-    'confidence',
-    'multipleProductsOrAmbiguous',
-  ],
+  required: ['productText', 'crop', 'plot', 'sprayDate', 'multipleProductsOrAmbiguous'],
 };
 
 /**
@@ -264,15 +245,7 @@ function deterministicParseFallback(
   ambiguityNote?: string;
 } {
   const lower = input.toLowerCase();
-
-  let detectedLanguage = 'en';
-  if (/\b(ayer|apliqué|aplicamos|lote|tomates|uvas|fresas|hace)\b/.test(lower)) {
-    detectedLanguage = 'es';
-  } else if (/\b(hier|pulvérisé|parcelle|aujourd'hui)\b/.test(lower)) {
-    detectedLanguage = 'fr';
-  } else if (/\b(ontem|apliquei|talhão)\b/.test(lower)) {
-    detectedLanguage = 'pt';
-  }
+  const detectedLanguage = detectLanguage(input);
 
   const matchedProducts: ProductEntry[] = findMentionedProducts(lower, products);
 
@@ -356,7 +329,7 @@ function deterministicParseFallback(
   const resolvedDate = resolveRelativeDate(input, today) ?? formatIsoDate(today);
   const multipleProducts = matchedProducts.length > 1 || /\band\b.*\b(then|also)\b/i.test(input);
   const unknownChemical = !primaryProduct;
-  const expiryFlagged = /\b(expired|out of date|exp\s*202[0-5])\b/i.test(input);
+  const expiryFlagged = EXPIRY_PATTERN.test(input);
   const needsCloudEscalation = multipleProducts || unknownChemical;
 
   const additionalItems: ExtractedSprayItem[] =
@@ -520,45 +493,13 @@ export async function parseSprayEntryHybrid(
   if (rawModelText) {
     const obj = safeParseJsonObject(rawModelText);
     if (obj) {
-      const productText = String(obj.productText ?? '').trim();
-      // No product named by the model: accept only a product the note names outright.
-      // Typo-matching a whole sentence once turned "supply shed" into Ridomil.
-      const matched = productText
-        ? matchProductFromTable(productText, products)
-        : (findMentionedProducts(rawInput, products)[0] ?? null);
-      const crop = normalizeCropName(String(obj.crop ?? 'unknown'));
-      const plot = String(obj.plot ?? 'Main Plot').trim() || 'Main Plot';
-
-      const rawDate = String(obj.sprayDate ?? '').trim();
-      const sprayDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
-        ? rawDate
-        : (resolveRelativeDate(rawInput, today) ?? todayIso);
-
-      const rawExtra = Array.isArray(obj.additionalItems) ? obj.additionalItems : [];
-      const additionalItems: ExtractedSprayItem[] = rawExtra
-        .map((item) => {
-          const rec = item as Record<string, unknown>;
-          const pTxt = String(rec.productText ?? '').trim();
-          const mProd = matchProductFromTable(pTxt, products);
-          const itemDate = String(rec.sprayDate ?? '').trim();
-          return {
-            productText: pTxt || (mProd?.commonBrands[0] ?? ''),
-            matchedProductId: mProd?.id ?? null,
-            crop: normalizeCropName(String(rec.crop ?? crop)),
-            plot: String(rec.plot ?? plot).trim() || plot,
-            sprayDate: /^\d{4}-\d{2}-\d{2}$/.test(itemDate) ? itemDate : sprayDate,
-          };
-        })
-        .filter((x) => Boolean(x.matchedProductId || x.productText));
-
-      const multiOrAmbig =
-        Boolean(obj.multipleProductsOrAmbiguous) || additionalItems.length > 0 || !matched;
-      const confidence =
-        obj.confidence === 'high' || obj.confidence === 'medium' || obj.confidence === 'low'
-          ? obj.confidence
-          : matched
-            ? 'high'
-            : 'low';
+      const draft = mapModelOutput(obj, {
+        rawInput,
+        onDevice: route !== 'CLOUD_FIREBASE',
+        escalated,
+        products,
+        today,
+      });
 
       const telemetry: InferenceTelemetry = {
         route,
@@ -572,21 +513,7 @@ export async function parseSprayEntryHybrid(
       };
       recordTelemetryEvent(telemetry);
 
-      return {
-        rawInput,
-        detectedLanguage: obj.detectedLanguage ? String(obj.detectedLanguage) : 'en',
-        productText: productText || (matched?.commonBrands[0] ?? ''),
-        matchedProductId: matched?.id ?? null,
-        crop,
-        plot,
-        sprayDate,
-        additionalItems: additionalItems.length > 0 ? additionalItems : undefined,
-        expiryFlagged: Boolean(obj.expiryFlagged),
-        confidence,
-        needsCloudEscalation: !escalated && (multiOrAmbig || confidence === 'low'),
-        ambiguityNote: obj.ambiguityNote ? String(obj.ambiguityNote) : undefined,
-        telemetry,
-      };
+      return { ...draft, telemetry };
     }
   }
 

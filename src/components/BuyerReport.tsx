@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Cloud, Printer, ShieldAlert, Lock, ScrollText, WifiOff } from 'lucide-react';
+import { Cloud, Printer, ShieldAlert, Lock, ScrollText, WifiOff, QrCode, RefreshCw } from 'lucide-react';
 import type { InferenceRoute, RegionPack, SprayRecord } from '../types';
 import { formatDisplayDate, summarizePlots } from '../engine/safetyMath';
 import { generateBuyerComplianceSummary } from '../services/hybridAi';
-import { makeQuickSyncHash } from '../services/telemetry';
+import { getFirebaseRuntime } from '../services/firebase';
+import {
+  loadPublishedLots,
+  lotDigest,
+  plotKey,
+  publishLotPassports,
+  sha256Hex,
+  type PublishedLot,
+} from '../services/passport';
 import { cropGlyph } from '../data/crops';
 import { RouteBadge } from './RouteBadge';
 import { QrStamp } from './QrStamp';
@@ -28,9 +36,59 @@ export function BuyerReport({ records, region, isOnline }: Props) {
   }, [region.defaultFarmName]);
 
   const summaries = summarizePlots(records);
-  const chainSeed = records.map((r) => r.integrityHash).join('|') || farmName;
-  const passportChainHash = makeQuickSyncHash(chainSeed);
-  const lotCode = `HVN-${passportChainHash.slice(-6).toUpperCase()}`;
+  const firebaseReady = getFirebaseRuntime().configured;
+  const [ledgerDigest, setLedgerDigest] = useState('');
+  const [currentDigests, setCurrentDigests] = useState<Record<string, string>>({});
+  const [published, setPublished] = useState<Record<string, PublishedLot>>(() => loadPublishedLots());
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+
+  // Real SHA-256 digests: one over the whole diary, one per plot (matches the published passport).
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const chain = records.map((r) => r.integrityHash).sort().join('|');
+      const ledger = chain ? await sha256Hex(chain) : '';
+      const perPlot: Record<string, string> = {};
+      for (const s of summarizePlots(records)) {
+        const key = plotKey(s.plot, s.crop);
+        perPlot[key] = await lotDigest(records.filter((r) => plotKey(r.plot, r.crop) === key));
+      }
+      if (alive) {
+        setLedgerDigest(ledger);
+        setCurrentDigests(perPlot);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [records]);
+
+  const publishedCount = summaries.filter((s) => published[plotKey(s.plot, s.crop)]).length;
+  const staleCount = summaries.filter((s) => {
+    const lot = published[plotKey(s.plot, s.crop)];
+    const digest = currentDigests[plotKey(s.plot, s.crop)];
+    return lot && digest && lot.integrityHash !== digest;
+  }).length;
+
+  async function handlePublish() {
+    setPublishing(true);
+    setPublishError(null);
+    try {
+      const lots = await publishLotPassports({
+        summaries,
+        records,
+        farmName,
+        region,
+        buyerSummary: summaryResult?.summary,
+      });
+      setPublished(lots);
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPublishing(false);
+    }
+  }
   const issued = new Date().toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
@@ -80,6 +138,22 @@ export function BuyerReport({ records, region, isOnline }: Props) {
             <Cloud size={16} />
             {generating ? 'Writing summary…' : 'Add buyer summary'}
           </button>
+          {firebaseReady && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={publishing || records.length === 0 || !isOnline}
+              onClick={() => void handlePublish()}
+              title={isOnline ? 'Publish one QR code per plot that buyers can scan' : 'Needs signal'}
+            >
+              {publishedCount > 0 ? <RefreshCw size={16} /> : <QrCode size={16} />}
+              {publishing
+                ? 'Publishing…'
+                : publishedCount > 0
+                  ? 'Update QR codes'
+                  : 'Make buyer QR codes'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary"
@@ -90,6 +164,17 @@ export function BuyerReport({ records, region, isOnline }: Props) {
             Print or save PDF
           </button>
         </div>
+        {publishError && (
+          <p className="small text-alert publish-note">
+            <ShieldAlert size={14} /> {publishError}
+          </p>
+        )}
+        {!publishError && staleCount > 0 && (
+          <p className="small text-wait publish-note">
+            <RefreshCw size={14} /> {staleCount} plot{staleCount === 1 ? ' has' : 's have'} new
+            sprays since you published. Update the QR codes so buyers see them.
+          </p>
+        )}
         {!isOnline && (
           <p className="small muted" style={{ marginTop: 10, display: 'flex', gap: 6, alignItems: 'center' }}>
             <WifiOff size={14} /> You are offline. The passport works fully offline; the written
@@ -119,14 +204,16 @@ export function BuyerReport({ records, region, isOnline }: Props) {
                 {records.length === 1 ? '' : 's'} · {summaries.length} plot
                 {summaries.length === 1 ? '' : 's'}
               </p>
-              <p style={{ marginTop: 10 }}>
-                <span className="hash" title="Digest of every record fingerprint in this passport">
-                  <Lock size={11} /> Ledger digest {passportChainHash}
-                </span>
-              </p>
-            </div>
-            <div className="sheet-seal">
-              <QrStamp seed={passportChainHash} lotCode={lotCode} />
+              {ledgerDigest && (
+                <p style={{ marginTop: 10 }}>
+                  <span
+                    className="hash"
+                    title={`SHA-256 over every record fingerprint in this passport: ${ledgerDigest}`}
+                  >
+                    <Lock size={11} /> SHA-256 {ledgerDigest.slice(0, 16)}…
+                  </span>
+                </p>
+              )}
             </div>
           </header>
 
@@ -192,6 +279,46 @@ export function BuyerReport({ records, region, isOnline }: Props) {
               </table>
             </div>
           </section>
+
+          {publishedCount > 0 && (
+            <section className="sheet-section">
+              <h4>Crate labels · scan to check</h4>
+              <div className="lot-labels">
+                {summaries.map((s) => {
+                  const lot = published[plotKey(s.plot, s.crop)];
+                  if (!lot) return null;
+                  return (
+                    <div className="lot-label" key={lot.id}>
+                      <QrStamp value={lot.url} size={96} />
+                      <div className="lot-label-text">
+                        <code>{lot.lotCode}</code>
+                        <strong>
+                          {cropGlyph(s.crop)} {s.plot}
+                        </strong>
+                        <span className="muted">Safe from {formatDisplayDate(s.safeHarvestDate)}</span>
+                        <a href={lot.url} target="_blank" rel="noreferrer" className="no-print">
+                          Open check page
+                        </a>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {publishedCount === 0 && firebaseReady && (
+            <div className="alert alert-info no-print" style={{ marginTop: 20 }}>
+              <QrCode size={18} />
+              <div className="alert-body">
+                <strong>Add QR codes for your crates</strong>
+                <span>
+                  "Make buyer QR codes" publishes one code per plot. A buyer scans it and sees
+                  whether that plot is safe to harvest today, with no app or sign-in.
+                </span>
+              </div>
+            </div>
+          )}
 
           <section className="sheet-section">
             <h4>Spray record</h4>

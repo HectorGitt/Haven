@@ -4,8 +4,8 @@
   "description": "Global offline-first farm spray diary, Pre-Harvest Interval (PHI), and export MRL compliance tracker.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f6f8f5",
-  "theme_color": "#14532d",
+  "background_color": "#F6F4EE",
+  "theme_color": "#1F4B37",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]

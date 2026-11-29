@@ -11,6 +11,8 @@ import {
   Globe,
   CheckCircle2,
   X,
+  Sun,
+  Moon,
   type LucideIcon,
 } from 'lucide-react';
 import { DEFAULT_PRODUCTS } from './data/products';
@@ -69,6 +71,22 @@ const NAV: { id: Tab; label: string; short: string; icon: LucideIcon; title: str
 
 export function App() {
   const [activeTab, setActiveTab] = useState<Tab>('farm');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('haven_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('haven_theme', theme);
+    } catch {
+      // Ignore
+    }
+  }, [theme]);
   const [regionId, setRegionId] = useState<RegionId>('global_gap');
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -481,6 +499,15 @@ export function App() {
                 <span className="chip-label-short">{engine.short}</span>
               </button>
             )}
+            <button
+              type="button"
+              className="status-chip"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              title={theme === 'light' ? 'Switch to dark slate theme' : 'Switch to archival paper theme'}
+              aria-label="Toggle color theme"
+            >
+              {theme === 'light' ? <Moon size={13} /> : <Sun size={13} />}
+            </button>
           </div>
         </header>
 

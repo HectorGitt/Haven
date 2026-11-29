@@ -617,9 +617,39 @@ service cloud.firestore {
       allow delete: if isDocOwner('ownerUid');
     }
 
-    // 4. Live multi-device Cooperative rooms & member lots
+    // 4. Live multi-device Cooperative rooms, their members & member lots
+    //
+    // Roles live in coops/{code}/members/{uid}.role:
+    //   manager   - created the room, or promoted by a manager: edits the room, manages members
+    //   grower    - joined with the room code: publishes their own lots, reads everyone's
+    //   inspector - set by a manager: reads lots only (packhouse, buyer, auditor)
+    function memberPath(coopCode) {
+      return /databases/$(database)/documents/coops/$(coopCode)/members/$(request.auth.uid);
+    }
+    function isCoopMember(coopCode) {
+      return isAuthenticated() && exists(memberPath(coopCode));
+    }
+    function coopRole(coopCode) {
+      return get(memberPath(coopCode)).data.role;
+    }
+    function isCoopManager(coopCode) {
+      return isCoopMember(coopCode) && coopRole(coopCode) == 'manager';
+    }
+    function canPublishLots(coopCode) {
+      return isCoopMember(coopCode) && coopRole(coopCode) in ['manager', 'grower'];
+    }
+    function isValidMember(data) {
+      return data.keys().hasOnly(['role', 'growerName', 'farmCode', 'joinedAt']) &&
+             data.keys().hasAll(['role', 'growerName', 'joinedAt']) &&
+             data.role in ['manager', 'grower', 'inspector'] &&
+             reqStr(data.growerName, 1, 120) &&
+             (!('farmCode' in data) || (data.farmCode is string && data.farmCode.size() <= 40)) &&
+             data.joinedAt is string;
+    }
+
     match /coops/{coopCode} {
-      // Members holding the shared coopCode can look up the room; listing is denied to prevent code enumeration
+      // Anyone signed in who holds the code can look up the room to join it; listing is
+      // denied to prevent code enumeration.
       allow get: if isAuthenticated();
       allow list: if false;
 
@@ -628,7 +658,7 @@ service cloud.firestore {
                        isValidCoopRoom(request.resource.data, coopCode) &&
                        request.resource.data.createdByUid == request.auth.uid;
 
-      allow update: if isAuthenticated() &&
+      allow update: if isCoopManager(coopCode) &&
                        isValidCoopCode(coopCode) &&
                        areImmutableFieldsUnchanged(['code', 'createdByUid', 'createdAt']) &&
                        isValidCoopRoom(request.resource.data, coopCode) &&
@@ -638,10 +668,32 @@ service cloud.firestore {
 
       allow delete: if isDocOwner('createdByUid');
 
-      match /lots/{lotId} {
-        allow get, list: if isAuthenticated();
+      match /members/{memberUid} {
+        allow get, list: if isCoopMember(coopCode);
 
+        // Join: you add yourself, as a grower; or as manager only if you created the room
+        // (in the same batch as the room, hence getAfter).
         allow create: if isAuthenticated() &&
+                         memberUid == request.auth.uid &&
+                         isValidMember(request.resource.data) &&
+                         (request.resource.data.role == 'grower' ||
+                          (request.resource.data.role == 'manager' &&
+                           getAfter(/databases/$(database)/documents/coops/$(coopCode)).data.createdByUid == request.auth.uid));
+
+        // Managers change roles; nothing else about a member can be edited.
+        allow update: if isCoopManager(coopCode) &&
+                         isValidMember(request.resource.data) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
+
+        // Leave the room yourself, or a manager removes you.
+        allow delete: if (isAuthenticated() && memberUid == request.auth.uid) ||
+                         isCoopManager(coopCode);
+      }
+
+      match /lots/{lotId} {
+        allow get, list: if isCoopMember(coopCode);
+
+        allow create: if canPublishLots(coopCode) &&
                          isValidCoopCode(coopCode) &&
                          lotId.size() >= 1 &&
                          lotId.size() <= 128 &&
@@ -649,6 +701,7 @@ service cloud.firestore {
                          isValidCoopLot(request.resource.data, lotId);
 
         allow update: if isDocOwner('ownerUid') &&
+                         canPublishLots(coopCode) &&
                          isValidCoopCode(coopCode) &&
                          lotId.size() >= 1 &&
                          lotId.size() <= 128 &&
@@ -657,7 +710,8 @@ service cloud.firestore {
                          request.resource.data.id == resource.data.id &&
                          isValidCoopLot(request.resource.data, lotId);
 
-        allow delete: if isDocOwner('ownerUid');
+        // Your own lots, or a manager tidying up after a removed member.
+        allow delete: if isDocOwner('ownerUid') || isCoopManager(coopCode);
       }
     }
 

@@ -13,6 +13,9 @@ import {
   type LinkResult,
 } from '../services/account';
 
+/** Phone sign-in sends paid SMS; it shows only when switched on for this build. */
+const PHONE_SIGNIN = import.meta.env.VITE_ENABLE_PHONE_SIGNIN === 'true';
+
 interface Props {
   open: boolean;
   account: AccountInfo;
@@ -103,8 +106,8 @@ export function AccountPanel({ open, account, isOnline, onClose, onAccountChange
         <>
           <p className="muted account-lead">
             Right now your spray diary lives only on this phone. Link it to your Google account
-            or phone number, and it stays safe if the phone is lost or reset. You can then open it
-            on another phone.
+            {PHONE_SIGNIN ? ' or phone number' : ''}, and it stays safe if the phone is lost or
+            reset. You can then open it on another phone.
           </p>
           {!isOnline && (
             <p className="small account-warn">Needs signal. Your diary is safe on this phone until then.</p>
@@ -119,6 +122,8 @@ export function AccountPanel({ open, account, isOnline, onClose, onAccountChange
             <GoogleMark /> Continue with Google
           </button>
 
+          {PHONE_SIGNIN && (
+            <>
           <div className="account-or">
             <span>or with your phone number</span>
           </div>
@@ -180,6 +185,8 @@ export function AccountPanel({ open, account, isOnline, onClose, onAccountChange
             </form>
           )}
           <div id="recaptcha-container" />
+            </>
+          )}
         </>
       ) : (
         <>

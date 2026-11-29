@@ -3635,7 +3635,7 @@ button.status-chip:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--muted, #6b7a70);
+  color: var(--muted);
   font-size: 0.85rem;
 }
 .account-or::before,
@@ -3654,10 +3654,10 @@ button.status-chip:hover {
   min-width: 0;
 }
 .account-warn {
-  color: #9a5b00;
+  color: var(--wait);
 }
 .account-error {
-  color: #b3261e;
+  color: var(--alert);
 }
 .account-signout {
   border-top: 1px solid var(--line);
@@ -3709,21 +3709,21 @@ button.status-chip:hover {
   margin-top: 10px;
 }
 .account-delete {
-  border: 1px solid #e8c4bf;
+  border: 1px solid var(--alert-line);
   border-radius: var(--radius-sm);
   padding: 12px;
-  background: #fdf3f1;
+  background: var(--alert-bg);
 }
 .account-delete > * + * {
   margin-top: 8px;
 }
 .btn-danger {
-  background: #b3261e;
-  color: #fff;
-  border-color: #b3261e;
+  background: var(--alert);
+  color: var(--surface);
+  border-color: var(--alert);
 }
 .btn-danger:hover:not(:disabled) {
-  background: #93201a;
+  filter: brightness(0.92);
 }
 
 /* Co-op members and roles */
@@ -3761,6 +3761,6 @@ button.status-chip:hover {
   color: var(--primary);
 }
 .role-inspector {
-  background: #e8eef8;
-  color: #2b4f86;
+  background: var(--wait-bg);
+  color: var(--wait);
 }

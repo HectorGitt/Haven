@@ -580,8 +580,8 @@ export function App() {
               <div className="banner no-print" role="status">
                 <CloudOff size={18} />
                 <span>
-                  Your diary is only on this phone. Save it to your Google account or phone
-                  number so it's safe if the phone is lost.
+                  Your diary is only on this phone. Save it to your account so it's safe if the
+                  phone is lost.
                 </span>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setAccountOpen(true)}>
                   Save it

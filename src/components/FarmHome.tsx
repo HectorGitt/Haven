@@ -34,6 +34,7 @@ import { RouteBadge } from './RouteBadge';
 import { FarmYard, HarvestCalendarView, formatReiCountdown, plotKey } from './FarmYardView';
 import { MarketMark } from './MarketMark';
 import { FieldPhoto } from './FieldPhoto';
+import { WeatherCard } from './WeatherCard';
 import { plotLocation, satelliteImageUrl } from '../services/place';
 
 interface Props {
@@ -44,6 +45,7 @@ interface Props {
   onReview: () => void;
   onLoadDemoData: () => void;
   onDeleteRecord: (id: string) => Promise<void>;
+  isOnline: boolean;
 }
 
 type PlotViewMode = 'yard' | 'list' | 'calendar';
@@ -71,6 +73,7 @@ export function FarmHome({
   onReview,
   onLoadDemoData,
   onDeleteRecord,
+  isOnline,
 }: Props) {
   // Tick once every 30s so active Worker Keep-Out (REI) minute countdowns stay fresh
   const [, setTick] = useState(0);
@@ -149,6 +152,8 @@ export function FarmHome({
           </button>
         </header>
       )}
+
+      <WeatherCard records={records} isOnline={isOnline} />
 
       {activeReiPlots.length > 0 && (
         <div className="alert alert-info" role="status">

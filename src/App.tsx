@@ -509,6 +509,7 @@ export function App() {
               onReview={() => go('log')}
               onLoadDemoData={handleLoadDemoData}
               onDeleteRecord={handleDeleteRecord}
+              isOnline={isOnline}
             />
           )}
 

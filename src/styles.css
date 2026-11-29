@@ -3380,3 +3380,135 @@ button.status-chip:hover {
   margin: calc(-1 * var(--plot-pad, 18px)) calc(-1 * var(--plot-pad, 18px)) 0;
   object-fit: cover;
 }
+
+/* ---------------------------------------------------------------------
+   Weather at the farm (flat brand green, one big number)
+   --------------------------------------------------------------------- */
+
+.weather {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: #1f5135;
+  color: #f3f7ef;
+}
+
+.weather-empty {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.92rem;
+}
+
+.weather-empty > span {
+  flex: 1;
+  min-width: 180px;
+}
+
+.weather-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+}
+
+.weather-now > img,
+.weather-now > svg {
+  flex: none;
+}
+
+.weather-temp {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 3rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.weather-cond {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.92rem;
+  color: rgba(243, 247, 239, 0.8);
+}
+
+.weather-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: rgba(243, 247, 239, 0.85);
+}
+
+.weather-facts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weather-hours {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.weather-hours li {
+  flex: 1 0 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.78rem;
+}
+
+.weather-hours li:first-child {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.weather-hours strong {
+  font-size: 0.95rem;
+}
+
+.weather-hours small {
+  color: rgba(243, 247, 239, 0.7);
+}
+
+.weather-hours small.is-wet {
+  color: #9fd4ff;
+  font-weight: 700;
+}
+
+.weather-note {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.weather-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.weather-age {
+  font-size: 0.75rem;
+  color: rgba(243, 247, 239, 0.65);
+}

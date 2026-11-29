@@ -385,6 +385,9 @@ export function subscribeCoopLots(
 ): () => void {
   const rt = getFirebaseRuntime();
   let unsubFirestore: Unsubscribe | null = null;
+  // Once Firestore is delivering, the local cache is only a mirror of it: its change
+  // notices (which this same tab also hears) must not relabel the room as local.
+  let firestoreLive = false;
   let activeUid: string | null = rt.auth?.currentUser?.uid ?? null;
   const localUid = getLocalDeviceUid();
 
@@ -426,11 +429,13 @@ export function subscribeCoopLots(
             ...(d.data() as CoopMemberLot),
             id: d.id,
           }));
+          firestoreLive = true;
           saveLocalRoomLots(code, remote);
           onLots(recomputeToday(remote), 'firestore');
         },
         (err) => {
           console.warn('[Haven] Co-op live listener fallback:', err);
+          firestoreLive = false;
           onLots(recomputeToday(loadLocalRoomLots(code)), 'local');
         }
       );
@@ -441,14 +446,14 @@ export function subscribeCoopLots(
   if (typeof BroadcastChannel !== 'undefined') {
     ch = new BroadcastChannel('haven_coop_live');
     ch.onmessage = (ev: MessageEvent<{ code?: string }>) => {
-      if (ev.data?.code === code) {
+      if (ev.data?.code === code && !firestoreLive) {
         onLots(recomputeToday(loadLocalRoomLots(code)), 'local');
       }
     };
   }
 
   const onStorage = (e: StorageEvent) => {
-    if (e.key === `${LOCAL_COOP_LOTS_PREFIX}${code}`) {
+    if (e.key === `${LOCAL_COOP_LOTS_PREFIX}${code}` && !firestoreLive) {
       onLots(recomputeToday(loadLocalRoomLots(code)), 'local');
     }
   };

@@ -54,6 +54,8 @@ test('a manager creates a room, a grower joins, and the manager makes them an in
   const code = (await manager.locator('.coop-code-pill code').textContent({ timeout: 20000 })).trim();
   assert.match(code, /^[A-Z0-9]{6}$/);
   await manager.getByText('you are manager').waitFor({ timeout: 20000 });
+  // The room is live on Firestore, not just this tab's local copy.
+  await manager.getByText('Live Firestore room').waitFor({ timeout: 20000 });
 
   const grower = await openCoop('Grower Farm');
   await grower.getByLabel('Have a Co-op code?').fill(code);

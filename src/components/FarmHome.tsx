@@ -36,6 +36,7 @@ import { MarketMark } from './MarketMark';
 import { FieldPhoto } from './FieldPhoto';
 import { WeatherCard } from './WeatherCard';
 import { SpeakButton } from './SpeakButton';
+import { ReminderToggle } from './ReminderToggle';
 import { plotLocation, satelliteImageUrl } from '../services/place';
 
 interface Props {
@@ -147,10 +148,13 @@ export function FarmHome({
               {alerts.length > 0 && <span className="tally is-alert">{alerts.length} alert</span>}
             </p>
           </div>
-          <button type="button" className="btn btn-primary btn-lg" onClick={onLog}>
-            <PenLine size={18} />
-            Log a spray
-          </button>
+          <div className="home-actions">
+            <button type="button" className="btn btn-primary btn-lg" onClick={onLog}>
+              <PenLine size={18} />
+              Log a spray
+            </button>
+            <ReminderToggle />
+          </div>
         </header>
       )}
 

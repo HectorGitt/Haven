@@ -70,3 +70,36 @@ self.addEventListener('fetch', (event) => {
     )
   );
 });
+
+// Harvest-day reminders sent through Firebase Cloud Messaging. FCM delivers a JSON
+// payload with a `notification` block; show it, and open Haven when it's tapped.
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { notification: { title: 'Haven', body: event.data ? event.data.text() : '' } };
+  }
+  const n = payload.notification || {};
+  const link = (payload.fcmOptions && payload.fcmOptions.link) || n.click_action || '/';
+  event.waitUntil(
+    self.registration.showNotification(n.title || 'Haven', {
+      body: n.body || '',
+      icon: '/icon.svg',
+      badge: '/icon.svg',
+      tag: 'harvest-day',
+      data: { link },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const link = (event.notification.data && event.notification.data.link) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+      const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
+      return open ? open.focus() : self.clients.openWindow(link);
+    })
+  );
+});

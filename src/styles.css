@@ -3543,3 +3543,27 @@ button.status-chip:hover {
   order: 3;
   margin-left: auto;
 }
+
+/* Home actions: log a spray, and harvest-day reminders. */
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.reminder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 280px;
+}
+
+.reminder .btn.is-on {
+  color: var(--safe);
+  border-color: var(--safe-line);
+}
+
+.reminder-note {
+  line-height: 1.4;
+}

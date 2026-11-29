@@ -3228,7 +3228,7 @@ button.status-chip:hover {
   );
 }
 
-.yard-field > :not(.yard-field-rows) {
+.yard-field > :not(.yard-field-rows):not(.yard-field-photo) {
   position: relative;
 }
 

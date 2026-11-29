@@ -370,7 +370,7 @@ function spokenDate(iso: string): string {
 
 function PlotCard({ plot, records }: { plot: PlotSafetySummary; records: SprayRecord[] }) {
   const loc = plotLocation(plot, records);
-  const photo = loc ? satelliteImageUrl(loc, { width: 600, height: 220, zoom: 18 }) : null;
+  const photo = loc ? satelliteImageUrl(loc, { width: 600, height: 220, zoom: 17 }) : null;
   const spoken = [
     `${plot.plot}, ${plot.crop}.`,
     plot.status === 'SAFE'

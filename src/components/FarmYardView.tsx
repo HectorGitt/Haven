@@ -39,7 +39,7 @@ export function FarmYard({ plots, records, selectedKey, onSelect }: FarmYardProp
         const status = p.status.toLowerCase();
         const wide = p.plotAreaHa >= 2.5;
         const loc = plotLocation(p, records);
-        const photo = loc ? satelliteImageUrl(loc, { width: wide ? 480 : 240, height: 180, zoom: 18 }) : null;
+        const photo = loc ? satelliteImageUrl(loc, { width: wide ? 480 : 240, height: 180, zoom: 17 }) : null;
         const label =
           p.status === 'SAFE'
             ? `${p.plot}, ${p.crop}: safe to harvest`

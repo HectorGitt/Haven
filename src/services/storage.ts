@@ -70,6 +70,26 @@ export function saveEscalationQueue(items: QueuedEscalationItem[]): void {
   }
 }
 
+const bySprayDateDesc = (a: SprayRecord, b: SprayRecord) => b.sprayDate.localeCompare(a.sprayDate);
+
+/**
+ * Combine this phone's copy with the server's. Pure, so it can be tested.
+ *
+ * - A record the server has is taken from the server (it is the source of truth).
+ * - A record only this phone has, and that never reached the server (`pending_sync`) or
+ *   was never meant to (`local_only`, e.g. sample plots), is kept: it is unsent work.
+ * - A record only this phone has but marked `synced` was deleted elsewhere: drop it.
+ */
+export function mergeRecords(local: SprayRecord[], remote: SprayRecord[]): SprayRecord[] {
+  const merged = new Map<string, SprayRecord>();
+  for (const r of remote) merged.set(r.id, { ...r, syncStatus: 'synced' });
+  for (const r of local) {
+    if (merged.has(r.id)) continue;
+    if (r.syncStatus === 'pending_sync' || r.syncStatus === 'local_only') merged.set(r.id, r);
+  }
+  return [...merged.values()].sort(bySprayDateDesc);
+}
+
 /**
  * Load spray records from user-isolated Firestore path `users/{uid}/spray_records`
  * (with offline IndexedDB cache) when configured, otherwise from localStorage.
@@ -91,20 +111,51 @@ export async function fetchAllRecords(): Promise<SprayRecord[]> {
       orderBy('sprayDate', 'desc')
     );
     const snap = await getDocs(q);
-    const remote: SprayRecord[] = snap.docs.map((d) => ({
-      ...(d.data() as SprayRecord),
-      id: d.id,
-      syncStatus: navigator.onLine ? 'synced' : 'pending_sync',
-    }));
-    if (remote.length > 0) {
-      saveLocalRecords(remote);
-      return remote;
+    // Offline, getDocs answers from Firestore's own cache, which may not be complete:
+    // never drop a local record on the strength of an offline read.
+    if (snap.metadata.fromCache) {
+      const cached = snap.docs.map((d) => ({ ...(d.data() as SprayRecord), id: d.id }));
+      const ids = new Set(cached.map((r) => r.id));
+      return [...cached, ...local.filter((r) => !ids.has(r.id))].sort(bySprayDateDesc);
     }
-    return local;
+    const remote = snap.docs.map((d) => ({ ...(d.data() as SprayRecord), id: d.id }));
+    const merged = mergeRecords(local, remote);
+    saveLocalRecords(merged);
+    return merged;
   } catch (err) {
     console.warn('[HarvestSafe] Firestore read fell back to local cache:', err);
     return local;
   }
+}
+
+/**
+ * Send every record this phone holds that never reached the server: saved before the
+ * grower had an account (first use with no signal), or whose write failed. Runs at start
+ * and whenever signal returns. Returns the records that are now synced.
+ */
+export async function syncPendingRecords(): Promise<SprayRecord[]> {
+  const rt = getFirebaseRuntime();
+  if (!rt.configured || !rt.db || !navigator.onLine) return [];
+  const pending = loadLocalRecords().filter((r) => r.syncStatus === 'pending_sync');
+  if (pending.length === 0) return [];
+  const uid = await ensureGrowerUid();
+  if (!uid) return [];
+
+  const sent: SprayRecord[] = [];
+  for (const rec of pending) {
+    const synced: SprayRecord = { ...rec, syncStatus: 'synced' };
+    try {
+      await setDoc(doc(rt.db, 'users', uid, 'spray_records', rec.id), synced);
+      sent.push(synced);
+    } catch (err) {
+      console.warn('[HarvestSafe] Pending record still not sent:', rec.id, err);
+    }
+  }
+  if (sent.length > 0) {
+    const byId = new Map(sent.map((r) => [r.id, r]));
+    saveLocalRecords(loadLocalRecords().map((r) => byId.get(r.id) ?? r));
+  }
+  return sent;
 }
 
 /**
@@ -127,10 +178,17 @@ export async function persistSprayRecord(record: SprayRecord): Promise<SprayReco
   if (rt.configured && rt.db) {
     try {
       const uid = await ensureGrowerUid();
-      if (uid) {
+      if (!uid) {
+        // No account yet (first use with no signal): keep it as unsent so
+        // syncPendingRecords sends it once there is one.
+        const pending: SprayRecord = { ...syncedRecord, syncStatus: 'pending_sync' };
+        saveLocally(pending);
+        return pending;
+      }
+      {
         const write = setDoc(
           doc(rt.db, 'users', uid, 'spray_records', syncedRecord.id),
-          syncedRecord
+          { ...syncedRecord, syncStatus: 'synced' }
         );
         if (!navigator.onLine) {
           // setDoc only resolves on server ack. Offline, Firestore keeps the write in its

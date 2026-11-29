@@ -148,7 +148,7 @@ export async function ensureGrowerUid(): Promise<string | null> {
   if (rt.auth.currentUser) return rt.auth.currentUser.uid;
   if (authUidPromise) return authUidPromise;
 
-  authUidPromise = new Promise<string | null>((resolve) => {
+  const attempt = new Promise<string | null>((resolve) => {
     const auth = rt.auth!;
     const unsub = onAuthStateChanged(auth, async (user) => {
       unsub();
@@ -169,8 +169,14 @@ export async function ensureGrowerUid(): Promise<string | null> {
       }
     });
   });
+  authUidPromise = attempt;
+  // Only remember a success: after a failed sign-in (no signal, network error) the next
+  // call must try again, or unsent records would wait until the app restarts.
+  void attempt.then((uid) => {
+    if (!uid && authUidPromise === attempt) authUidPromise = null;
+  });
 
-  return authUidPromise;
+  return attempt;
 }
 
 export async function syncRemoteConfigProducts(): Promise<{

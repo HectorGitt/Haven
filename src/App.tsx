@@ -36,6 +36,7 @@ import {
 import {
   buildSampleDemoRecords,
   fetchAllRecords,
+  syncPendingRecords,
   loadEscalationQueue,
   persistSprayRecord,
   removeSprayRecord,
@@ -307,20 +308,30 @@ export function App() {
     });
   }, []);
 
+  // Send records that never reached the server (first use with no signal, failed writes).
+  const sendPendingRecords = useCallback(async () => {
+    const sent = await syncPendingRecords();
+    if (sent.length === 0) return;
+    const byId = new Map(sent.map((r) => [r.id, r]));
+    setRecords((prev) => prev.map((r) => byId.get(r.id) ?? r));
+  }, []);
+
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
+      void sendPendingRecords();
       void processOfflineEscalationQueue();
     };
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    void sendPendingRecords();
     void processOfflineEscalationQueue();
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [processOfflineEscalationQueue]);
+  }, [processOfflineEscalationQueue, sendPendingRecords]);
 
   async function handleDownloadNano() {
     setDownloadingNano(true);

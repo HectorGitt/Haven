@@ -554,6 +554,24 @@ service cloud.firestore {
                          isValidSprayRecord(request.resource.data, recordId);
       }
 
+      // Devices registered for harvest-day reminders (FCM token + time zone).
+      // Only the owner can add or remove one; the scheduled function reads them as admin.
+      match /devices/{deviceId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+                                 deviceId.size() >= 8 &&
+                                 deviceId.size() <= 64 &&
+                                 request.resource.data.keys().hasOnly(['token', 'tz', 'createdAt', 'lastSentDate']) &&
+                                 request.resource.data.keys().hasAll(['token', 'tz', 'createdAt']) &&
+                                 request.resource.data.token is string &&
+                                 request.resource.data.token.size() >= 20 &&
+                                 request.resource.data.token.size() <= 4096 &&
+                                 request.resource.data.tz is string &&
+                                 request.resource.data.tz.size() >= 1 &&
+                                 request.resource.data.tz.size() <= 64 &&
+                                 request.resource.data.createdAt is string;
+      }
+
       // 2. Private per-grower Bottle-Label Farm Shelf products
       match /shelf_products/{productId} {
         allow get, list: if isOwner(userId);

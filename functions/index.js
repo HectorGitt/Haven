@@ -1,0 +1,149 @@
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { setGlobalOptions, logger } from 'firebase-functions/v2';
+import { defineSecret } from 'firebase-functions/params';
+import { initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
+import { TextToSpeechClient } from '@google-cloud/text-to-speech';
+import { localDateAndHour, plotsClearingOn, reminderText } from './harvest.js';
+
+setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
+initializeApp();
+
+/** Weather API key (Google Maps Platform). Server-side only, restricted to the Weather API. */
+const MAPS_SERVER_KEY = defineSecret('MAPS_SERVER_KEY');
+
+const APP_URL = 'https://haven-spray-diary.web.app/';
+
+function requireUser(req) {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+}
+
+function coord(value, min, max, name) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new HttpsError('invalid-argument', `${name} must be between ${min} and ${max}.`);
+  }
+  return Math.round(n * 1e4) / 1e4;
+}
+
+// ---------------------------------------------------------------------------
+// Weather for the farm's location: current conditions plus the next 12 hours.
+// ---------------------------------------------------------------------------
+
+export const weather = onCall(
+  { enforceAppCheck: true, secrets: [MAPS_SERVER_KEY] },
+  async (req) => {
+    requireUser(req);
+    const lat = coord(req.data?.lat, -90, 90, 'lat');
+    const lon = coord(req.data?.lon, -180, 180, 'lon');
+    const base = 'https://weather.googleapis.com/v1';
+    const where = `location.latitude=${lat}&location.longitude=${lon}`;
+    const key = `key=${encodeURIComponent(MAPS_SERVER_KEY.value())}`;
+
+    const [curRes, hourRes] = await Promise.all([
+      fetch(`${base}/currentConditions:lookup?${key}&${where}`),
+      fetch(`${base}/forecast/hours:lookup?${key}&${where}&hours=12`),
+    ]);
+    if (!curRes.ok || !hourRes.ok) {
+      logger.warn('Weather API error', { cur: curRes.status, hours: hourRes.status });
+      throw new HttpsError('unavailable', 'Weather is unavailable right now.');
+    }
+    const cur = await curRes.json();
+    const hours = (await hourRes.json()).forecastHours ?? [];
+
+    const next12 = hours.slice(0, 12).map((h) => ({
+      time: h.interval?.startTime ?? null,
+      tempC: h.temperature?.degrees ?? null,
+      rainChance: h.precipitation?.probability?.percent ?? 0,
+      rainMm: h.precipitation?.qpf?.quantity ?? 0,
+      icon: h.weatherCondition?.iconBaseUri ?? null,
+    }));
+    const next6 = next12.slice(0, 6);
+
+    return {
+      timeZone: cur.timeZone?.id ?? null,
+      condition: cur.weatherCondition?.description?.text ?? null,
+      icon: cur.weatherCondition?.iconBaseUri ?? null,
+      isDaytime: cur.isDaytime ?? true,
+      tempC: cur.temperature?.degrees ?? null,
+      feelsLikeC: cur.feelsLikeTemperature?.degrees ?? null,
+      humidity: cur.relativeHumidity ?? null,
+      windKph: cur.wind?.speed?.value ?? null,
+      rainChanceNext6h: next6.reduce((m, h) => Math.max(m, h.rainChance ?? 0), 0),
+      rainMmNext6h: Math.round(next6.reduce((s, h) => s + (h.rainMm ?? 0), 0) * 10) / 10,
+      hours: next12,
+    };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Read a short verdict aloud with Cloud Text-to-Speech.
+// ---------------------------------------------------------------------------
+
+const tts = new TextToSpeechClient();
+const VOICES = new Set(['en-GB', 'en-US', 'en-IN', 'es-ES', 'es-US', 'fr-FR', 'pt-BR']);
+
+export const speak = onCall({ enforceAppCheck: true }, async (req) => {
+  requireUser(req);
+  const text = String(req.data?.text ?? '').trim();
+  if (!text || text.length > 400) {
+    throw new HttpsError('invalid-argument', 'Text must be 1 to 400 characters.');
+  }
+  const languageCode = VOICES.has(req.data?.languageCode) ? req.data.languageCode : 'en-GB';
+  const [res] = await tts.synthesizeSpeech({
+    input: { text },
+    voice: { languageCode, ssmlGender: 'NEUTRAL' },
+    audioConfig: { audioEncoding: 'MP3', speakingRate: 0.95 },
+  });
+  return { audio: Buffer.from(res.audioContent).toString('base64'), languageCode };
+});
+
+// ---------------------------------------------------------------------------
+// Harvest-day reminders: every hour, find devices where it is 7 am locally and tell
+// them which plots clear their label waiting period today.
+// ---------------------------------------------------------------------------
+
+export const harvestReminders = onSchedule({ schedule: 'every 60 minutes', timeZone: 'UTC' }, async () => {
+  const db = getFirestore();
+  const messaging = getMessaging();
+  const now = new Date();
+  const devices = await db.collectionGroup('devices').get();
+  let sent = 0;
+
+  for (const doc of devices.docs) {
+    const d = doc.data();
+    const uid = doc.ref.parent.parent?.id;
+    if (!uid || !d.token) continue;
+    let local;
+    try {
+      local = localDateAndHour(now, d.tz || 'UTC');
+    } catch {
+      local = localDateAndHour(now, 'UTC');
+    }
+    if (local.hour !== 7 || d.lastSentDate === local.date) continue;
+
+    const records = (await db.collection('users').doc(uid).collection('spray_records').get()).docs.map((r) => r.data());
+    const text = reminderText(plotsClearingOn(records, local.date));
+    await doc.ref.update({ lastSentDate: local.date });
+    if (!text) continue;
+
+    try {
+      await messaging.send({
+        token: d.token,
+        notification: text,
+        webpush: { fcmOptions: { link: APP_URL } },
+      });
+      sent++;
+    } catch (err) {
+      const code = err?.errorInfo?.code ?? err?.code;
+      if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-argument') {
+        await doc.ref.delete();
+      } else {
+        logger.warn('Reminder send failed', { uid, code });
+      }
+    }
+  }
+  logger.info('Harvest reminders', { devices: devices.size, sent });
+});

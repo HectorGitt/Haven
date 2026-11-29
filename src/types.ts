@@ -6,6 +6,8 @@ export type RegionId = 'global_gap' | 'us_epa' | 'west_africa' | 'latam_asia';
 
 export type MarketTarget = 'domestic' | 'eu_export' | 'us_epa' | 'organic_omri';
 
+export type ProductSourceType = 'verified_table' | 'grower_bottle_label';
+
 export interface RegionPack {
   id: RegionId;
   label: string;
@@ -28,6 +30,8 @@ export interface MarketClearance {
 export interface ProductEntry {
   id: string;
   activeIngredient: string;
+  /** Chemical mode-of-action group (e.g. "Pyrethroid (IRAC 3A)", "Organophosphate (IRAC 1B)") for stacking & rotation alerts */
+  chemicalGroup?: string;
   commonBrands: string[];
   aliases: string[];
   category: ProductCategory;
@@ -42,7 +46,24 @@ export interface ProductEntry {
   markets: MarketClearance;
   /** Flag for heavily restricted / export-rejection high-risk chemicals */
   restrictedWarning?: string;
+  /** Source citation (e.g. "US EPA Reg. No. 100-1097 / Syngenta Karate Zeon label" or "Grower bottle label") */
+  labelCitation?: string;
+  sourceType?: ProductSourceType;
   labelNote: string;
+}
+
+export interface ShelfProductRecord {
+  id: string;
+  brandName: string;
+  activeIngredient: string;
+  category: ProductCategory;
+  defaultPhiDays: number;
+  reiHours: number;
+  registrationNumber?: string;
+  labelCitation?: string;
+  confirmedByFarmer: true;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type InferenceRoute =
@@ -92,19 +113,11 @@ export interface QueuedEscalationItem {
   rawInput: string;
   createdAt: string;
   provisionalDraft: ParsedSprayDraft;
-  /**
-   * queued_offline  → waiting for signal
-   * awaiting_review → Cloud Gemini split the note; the grower must confirm each entry
-   * resolved        → every entry confirmed or discarded by the grower
-   */
   status: 'queued_offline' | 'resolving' | 'awaiting_review' | 'resolved';
   resolvedItems?: ExtractedSprayItem[];
-  /** How many entries the grower confirmed and saved from this note. */
   confirmedCount?: number;
   resolvedAt?: string;
-  /** Product label photo (JPEG base64) taken with no signal, read once signal returns. */
   labelPhoto?: string;
-  /** What reading the label photo found, shown to the grower at review. */
   labelNote?: string;
 }
 
@@ -116,6 +129,8 @@ export interface SprayRecord {
   activeIngredient: string;
   crop: string;
   plot: string;
+  /** Optional plot area in hectares for visual Farm Yard sizing */
+  plotAreaHa?: number;
   sprayDate: string; // YYYY-MM-DD
   phiDays: number;
   reiHours: number;
@@ -123,10 +138,13 @@ export interface SprayRecord {
   safeReentryIso: string;
   markets?: MarketClearance;
   restrictedWarning?: string;
+  sourceType?: ProductSourceType;
   confirmedByFarmer: boolean;
   /** SHA-256 tamper-evident fingerprint of record payload + creation timestamp */
   integrityHash: string;
   gpsCoords?: string;
+  /** Factual precipitation (mm) measured at GPS location in the 3h window after spraying */
+  rainMm3h?: number;
   syncStatus: 'synced' | 'pending_sync' | 'local_only';
   inferenceRoute: InferenceRoute;
   createdAt: string;
@@ -134,23 +152,45 @@ export interface SprayRecord {
 
 export type HarvestSafetyState = 'SAFE' | 'WAIT' | 'RESTRICTED';
 
+export interface RepeatSprayWarning {
+  kind: 'same_active' | 'same_group';
+  count14d: number;
+  count30d: number;
+  label: string;
+  detail: string;
+}
+
 export interface PlotSafetySummary {
   plot: string;
   crop: string;
+  plotAreaHa: number;
   latestRecord: SprayRecord;
   recordCount: number;
   safeHarvestDate: string;
   daysRemaining: number;
   status: HarvestSafetyState;
   reentrySafe: boolean;
+  /** Remaining minutes of worker Keep-Out (REI) if still active right now */
+  reiMinutesRemaining: number;
   euExportEligible: boolean;
   usEpaEligible: boolean;
   omriOrganicEligible: boolean;
+  /** Diary-derived repeat active-ingredient / mode-of-action stacking alert */
+  repeatWarning?: RepeatSprayWarning;
   restrictedWarning?: string;
+}
+
+export interface CoopSession {
+  code: string;
+  coopName: string;
+  growerName: string;
+  farmCode: string;
+  joinedAt: string;
 }
 
 export interface CoopMemberLot {
   id: string;
+  ownerUid?: string;
   growerName: string;
   farmCode: string;
   plot: string;
@@ -160,12 +200,15 @@ export interface CoopMemberLot {
   lastSprayDate: string;
   safeHarvestDate: string;
   daysRemaining: number;
+  repeatSprays14d?: number;
   status: HarvestSafetyState;
   euExportEligible: boolean;
   usEpaEligible: boolean;
   omriOrganicEligible: boolean;
   integrityHash: string;
+  updatedAt?: string;
   isCurrentUser?: boolean;
+  isSample?: boolean;
 }
 
 export interface BenchmarkCase {
@@ -175,7 +218,6 @@ export interface BenchmarkCase {
   expectedProductId: string | null;
   expectedCrop: string;
   expectedPlot: string;
-  /** Offset in days relative to today (e.g. -1 = yesterday, 0 = today) */
   expectedDateOffsetDays: number;
   expectCloudEscalation?: boolean;
   difficulty:

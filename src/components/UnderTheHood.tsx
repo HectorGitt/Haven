@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   XCircle,
   Inbox,
+  Trash2,
 } from 'lucide-react';
 import {
   getTelemetrySnapshot,
@@ -29,6 +30,7 @@ interface Props {
   isOnline: boolean;
   queue: QueuedEscalationItem[];
   onProcessQueue: () => Promise<void>;
+  onDeleteShelfProduct: (id: string) => Promise<void>;
 }
 
 function Check({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
@@ -58,6 +60,7 @@ export function UnderTheHood({
   isOnline,
   queue,
   onProcessQueue,
+  onDeleteShelfProduct,
 }: Props) {
   const [snap, setSnap] = useState<TelemetrySnapshot>(() => getTelemetrySnapshot());
   const [syncing, setSyncing] = useState(false);
@@ -67,6 +70,8 @@ export function UnderTheHood({
   const queued = queue.filter((q) => q.status === 'queued_offline');
   const reviewing = queue.filter((q) => q.status === 'awaiting_review');
   const done = queue.filter((q) => q.status === 'resolved');
+  const shelfCount = products.filter((p) => p.sourceType === 'grower_bottle_label').length;
+  const verifiedCount = products.length - shelfCount;
 
   async function runQueue() {
     setSyncing(true);
@@ -200,8 +205,8 @@ export function UnderTheHood({
                 label="Label table from Remote Config"
                 detail={
                   productSource === 'remote_config'
-                    ? `${products.length} products, updated over the air`
-                    : `${products.length} products bundled with the app (used offline)`
+                    ? `${verifiedCount} sourced labels${shelfCount ? ` + ${shelfCount} on your shelf` : ''}, updated over the air`
+                    : `${verifiedCount} sourced labels bundled offline${shelfCount ? ` + ${shelfCount} on your shelf` : ''}`
                 }
               />
               <Check
@@ -256,11 +261,12 @@ export function UnderTheHood({
         <div className="card-head">
           <div>
             <h2 className="card-title">
-              <Database size={18} /> Label table ({products.length} products)
+              <Database size={18} /> Label table ({verifiedCount} sourced
+              {shelfCount > 0 ? ` + ${shelfCount} shelf` : ''})
             </h2>
             <p className="card-sub">
-              Waiting periods and re-entry times taken from product labels. This table, not the AI,
-              sets every safe date. Pack: {region.standardName}.
+              Every row cites a registered product label (or your confirmed physical bottle). This
+              table—never the AI—sets every safe harvest date. Pack: {region.standardName}.
             </p>
           </div>
           <span className="badge badge-neutral">
@@ -272,11 +278,11 @@ export function UnderTheHood({
             <thead>
               <tr>
                 <th>Product</th>
-                <th>Active ingredient</th>
-                <th>WHO class</th>
+                <th>Active ingredient &amp; group</th>
+                <th>WHO</th>
                 <th>Wait / re-entry</th>
                 <th>Export</th>
-                <th>Crop-specific waits</th>
+                <th>Source / crop waits</th>
               </tr>
             </thead>
             <tbody>
@@ -284,9 +290,15 @@ export function UnderTheHood({
                 <tr key={p.id}>
                   <td>
                     <strong>{p.commonBrands.slice(0, 3).join(', ')}</strong>
-                    <span className="sub">{p.category}</span>
+                    <span className="sub">
+                      {p.category}
+                      {p.sourceType === 'grower_bottle_label' ? ' · Your Farm Shelf' : ''}
+                    </span>
                   </td>
-                  <td>{p.activeIngredient}</td>
+                  <td>
+                    {p.activeIngredient}
+                    {p.chemicalGroup && <span className="sub">{p.chemicalGroup}</span>}
+                  </td>
                   <td>
                     <span className={`who who-${p.whoClass.toLowerCase()}`}>{p.whoClass}</span>
                   </td>
@@ -294,10 +306,18 @@ export function UnderTheHood({
                     <strong>{p.defaultPhiDays} d</strong> / {p.reiHours} h
                   </td>
                   <td>
-                    <span className={`badge ${p.markets.euExportAllowed ? 'badge-safe' : 'badge-restricted'}`}>
+                    <span
+                      className={`badge ${
+                        p.markets.euExportAllowed ? 'badge-safe' : 'badge-restricted'
+                      }`}
+                    >
                       EU {p.markets.euExportAllowed ? '✓' : '✗'}
                     </span>{' '}
-                    <span className={`badge ${p.markets.usEpaAllowed ? 'badge-safe' : 'badge-restricted'}`}>
+                    <span
+                      className={`badge ${
+                        p.markets.usEpaAllowed ? 'badge-safe' : 'badge-restricted'
+                      }`}
+                    >
                       US {p.markets.usEpaAllowed ? '✓' : '✗'}
                     </span>
                     {p.markets.omriOrganic && (
@@ -308,9 +328,26 @@ export function UnderTheHood({
                     )}
                   </td>
                   <td className="small muted">
-                    {Object.entries(p.cropPhiDays)
-                      .map(([c, d]) => `${c} ${d} d`)
-                      .join(' · ')}
+                    {p.labelCitation && (
+                      <div style={{ color: 'var(--ink-2)', fontWeight: 550 }}>
+                        {p.labelCitation}
+                      </div>
+                    )}
+                    <div>
+                      {Object.entries(p.cropPhiDays)
+                        .map(([c, d]) => `${c} ${d} d`)
+                        .join(' · ')}
+                    </div>
+                    {p.sourceType === 'grower_bottle_label' && (
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-sm"
+                        style={{ marginTop: 4, height: 26, padding: '0 8px' }}
+                        onClick={() => void onDeleteShelfProduct(p.id)}
+                      >
+                        <Trash2 size={12} /> Remove from shelf
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

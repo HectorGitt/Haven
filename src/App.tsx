@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   PenLine,
@@ -23,9 +23,16 @@ import {
   type NanoCapabilities,
 } from './services/hybridAi';
 import { computeRecordIntegrityHash } from './services/telemetry';
-import { computeSafetyIntervals } from './engine/safetyMath';
+import { computeSafetyIntervals, formatIsoDate } from './engine/safetyMath';
 import { applyLabelToEntries } from './engine/extraction';
 import { readProductLabelBase64 } from './services/labelReader';
+import {
+  fetchShelfProducts,
+  loadLocalShelfProducts,
+  persistShelfProduct,
+  removeShelfProduct,
+  shelfRecordToProductEntry,
+} from './services/shelf';
 import {
   buildSampleDemoRecords,
   fetchAllRecords,
@@ -39,6 +46,7 @@ import type {
   ProductEntry,
   QueuedEscalationItem,
   RegionId,
+  ShelfProductRecord,
   SprayRecord,
 } from './types';
 import { SprayLogger } from './components/SprayLogger';
@@ -65,7 +73,10 @@ export function App() {
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const [products, setProducts] = useState<ProductEntry[]>(DEFAULT_PRODUCTS);
+  const [baseProducts, setBaseProducts] = useState<ProductEntry[]>(DEFAULT_PRODUCTS);
+  const [shelfRecords, setShelfRecords] = useState<ShelfProductRecord[]>(() =>
+    loadLocalShelfProducts()
+  );
   const [productSource, setProductSource] = useState<'remote_config' | 'bundled_default'>(
     'bundled_default'
   );
@@ -81,6 +92,11 @@ export function App() {
   const [downloadingNano, setDownloadingNano] = useState(false);
   const [nanoProgress, setNanoProgress] = useState<number | null>(null);
 
+  const products = useMemo<ProductEntry[]>(
+    () => [...shelfRecords.map(shelfRecordToProductEntry), ...baseProducts],
+    [shelfRecords, baseProducts]
+  );
+
   const firebaseRt = getFirebaseRuntime();
   const activeRegion = REGION_PACKS[regionId];
 
@@ -93,10 +109,16 @@ export function App() {
     );
   }, []);
 
-  /**
-   * Automatic Dead-Zone -> Online Cloud Escalation processor:
-   * Resolves queued ambiguous/tank-mix notes via Cloud Gemini when signal returns.
-   */
+  const handleAddShelfProduct = useCallback(async (rec: ShelfProductRecord) => {
+    const saved = await persistShelfProduct(rec);
+    setShelfRecords((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)]);
+  }, []);
+
+  const handleDeleteShelfProduct = useCallback(async (id: string) => {
+    await removeShelfProduct(id);
+    setShelfRecords((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+
   const processingQueueRef = useRef(false);
   const productsRef = useRef(products);
   productsRef.current = products;
@@ -110,11 +132,6 @@ export function App() {
     []
   );
 
-  /**
-   * Dead-zone -> online escalation: when signal returns, each queued note is sent to
-   * Cloud Gemini (ONLY_IN_CLOUD) to be split into separate entries. The results wait
-   * for the grower to confirm; nothing is written to the diary automatically.
-   */
   const processOfflineEscalationQueue = useCallback(async () => {
     if (processingQueueRef.current || !navigator.onLine) return;
     const pending = loadEscalationQueue().filter((q) => q.status === 'queued_offline');
@@ -129,7 +146,6 @@ export function App() {
         const parsed = await parseSprayEntryHybrid(item.rawInput, productsRef.current, {
           forceCloud: true,
         });
-        // Only accept a real cloud answer. A local fallback is not an audit.
         if (parsed.telemetry.route !== 'CLOUD_FIREBASE') {
           failed++;
           continue;
@@ -148,7 +164,6 @@ export function App() {
         if (item.labelPhoto) {
           const scan = await readProductLabelBase64(item.labelPhoto, productsRef.current);
           if (scan.error) {
-            // Same rule as the note: no real answer, so it stays queued and retries.
             failed++;
             continue;
           }
@@ -166,7 +181,6 @@ export function App() {
                   status: 'awaiting_review',
                   resolvedItems: allItems,
                   resolvedAt: new Date().toISOString(),
-                  // Read once; drop the photo so it doesn't fill the phone's storage.
                   labelPhoto: undefined,
                   labelNote,
                 }
@@ -180,7 +194,9 @@ export function App() {
 
     if (audited > 0) {
       setSyncBanner(
-        `Signal restored: Cloud Gemini split ${audited} offline note(s) into ${entries} entr${entries === 1 ? 'y' : 'ies'}. Review and confirm them below.`
+        `Signal restored: Cloud Gemini split ${audited} offline note(s) into ${entries} entr${
+          entries === 1 ? 'y' : 'ies'
+        }. Review and confirm them below.`
       );
     } else if (failed > 0) {
       setSyncBanner(
@@ -196,8 +212,15 @@ export function App() {
     const prod = products.find((p) => p.id === entry.matchedProductId);
     if (!prod || entry.crop === 'unknown') return;
 
-    const createdAt = new Date().toISOString();
-    const math = computeSafetyIntervals(prod, entry.crop, entry.sprayDate);
+    const nowMs = Date.now();
+    const createdAt = new Date(nowMs).toISOString();
+    const math = computeSafetyIntervals(
+      prod,
+      entry.crop,
+      entry.sprayDate,
+      formatIsoDate(new Date()),
+      nowMs
+    );
     const integrityHash = await computeRecordIntegrityHash({
       productId: prod.id,
       crop: entry.crop,
@@ -207,7 +230,7 @@ export function App() {
       createdAt,
     });
     await handleSaveRecord({
-      id: `cloud-audit-${Date.now()}-${index}`,
+      id: `cloud-audit-${nowMs}-${index}`,
       rawInput: item.rawInput,
       productId: prod.id,
       productName: `${prod.commonBrands[0]} (${prod.id})`,
@@ -221,9 +244,10 @@ export function App() {
       safeReentryIso: math.safeReentryIso,
       markets: prod.markets,
       restrictedWarning: prod.restrictedWarning,
+      sourceType: prod.sourceType ?? 'verified_table',
       confirmedByFarmer: true,
       integrityHash,
-      syncStatus: 'pending_sync', // persistSprayRecord sets the real value
+      syncStatus: 'pending_sync',
       inferenceRoute: 'CLOUD_FIREBASE',
       createdAt,
     });
@@ -245,11 +269,9 @@ export function App() {
     );
   }
 
-  // Load once on start-up.
   useEffect(() => {
     void detectChromeNano().then(setNanoCap);
-    // Merge rather than replace: the farmer may have logged a spray or loaded sample plots
-    // before this (network) read finished, and those must not vanish.
+    void fetchShelfProducts().then(setShelfRecords);
     void fetchAllRecords().then((fetched) =>
       setRecords((prev) => {
         if (prev.length === 0) return fetched;
@@ -261,12 +283,27 @@ export function App() {
       })
     );
     void syncRemoteConfigProducts().then((res) => {
-      setProducts(res.products);
+      // Preserve bundled citations/chemicalGroups when Remote Config supplies older rows
+      const byDefault = new Map(DEFAULT_PRODUCTS.map((d) => [d.id, d]));
+      const merged = res.products.map((p) => {
+        const def = byDefault.get(p.id);
+        return def
+          ? {
+              ...def,
+              ...p,
+              chemicalGroup: p.chemicalGroup ?? def.chemicalGroup,
+              labelCitation: p.labelCitation ?? def.labelCitation,
+            }
+          : p;
+      });
+      for (const d of DEFAULT_PRODUCTS) {
+        if (!merged.some((m) => m.id === d.id)) merged.push(d);
+      }
+      setBaseProducts(merged);
       setProductSource(res.source);
     });
   }, []);
 
-  // Track connectivity; process the queue when signal returns (and on start-up if online).
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
@@ -289,7 +326,7 @@ export function App() {
       const updated = await initializeChromeNanoModel((pct) => setNanoProgress(pct));
       setNanoCap(updated);
     } catch (err) {
-      console.warn('[HarvestSafe] Nano download failed:', err);
+      console.warn('[Haven] Nano download failed:', err);
     } finally {
       setDownloadingNano(false);
     }
@@ -297,7 +334,6 @@ export function App() {
 
   function handleQueueOfflineEscalation(item: QueuedEscalationItem) {
     updateQueue((q) => [item, ...q]);
-    // If there is signal already, audit straight away.
     if (navigator.onLine) void processOfflineEscalationQueue();
   }
 
@@ -467,6 +503,7 @@ export function App() {
           {activeTab === 'farm' && (
             <FarmHome
               records={records}
+              products={products}
               reviewCount={reviewCount}
               onLog={() => go('log')}
               onReview={() => go('log')}
@@ -481,8 +518,9 @@ export function App() {
                 <div>
                   <h1>Log a spray</h1>
                   <p>
-                    Say or type what you sprayed, in your own words. Haven fills in the details,
-                    you check them, and the safe-to-harvest date comes straight from the label.
+                    Say or type what you sprayed, or photograph the bottle. Haven fills in the
+                    details, you check them, and the safe-to-harvest date comes straight from the
+                    label.
                   </p>
                 </div>
               </div>
@@ -494,17 +532,19 @@ export function App() {
               />
               <SprayLogger
                 products={products}
+                existingRecords={records}
                 region={activeRegion}
                 isOnline={isOnline}
                 queuedCount={queuedCount}
                 onSaveRecord={handleSaveRecord}
+                onAddShelfProduct={handleAddShelfProduct}
                 onSaved={() => go('farm')}
                 onQueueOfflineEscalation={handleQueueOfflineEscalation}
               />
             </>
           )}
 
-          {activeTab === 'coop' && <CoopHub userRecords={records} />}
+          {activeTab === 'coop' && <CoopHub userRecords={records} products={products} />}
 
           {activeTab === 'passport' && (
             <BuyerReport records={records} region={activeRegion} isOnline={isOnline} />
@@ -520,6 +560,7 @@ export function App() {
               isOnline={isOnline}
               queue={escalationQueue}
               onProcessQueue={processOfflineEscalationQueue}
+              onDeleteShelfProduct={handleDeleteShelfProduct}
             />
           )}
         </main>

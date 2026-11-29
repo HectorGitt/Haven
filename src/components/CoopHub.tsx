@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -6,14 +6,36 @@ import {
   ShieldAlert,
   Truck,
   Lock,
+  Radio,
+  Copy,
+  Check,
+  LogOut,
+  Plus,
+  Repeat,
 } from 'lucide-react';
-import type { CoopMemberLot, MarketTarget, SprayRecord } from '../types';
+import type {
+  CoopMemberLot,
+  CoopSession,
+  MarketTarget,
+  ProductEntry,
+  SprayRecord,
+} from '../types';
 import { addDaysIso, formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safetyMath';
 import { makeQuickSyncHash } from '../services/telemetry';
+import {
+  generateCoopCode,
+  joinOrCreateCoopRoom,
+  loadCoopSession,
+  normalizeCoopCode,
+  saveCoopSession,
+  subscribeCoopLots,
+  syncPlotsToCoopRoom,
+} from '../services/coop';
 import { cropGlyph } from '../data/crops';
 
 interface Props {
   userRecords: SprayRecord[];
+  products: ProductEntry[];
 }
 
 function buildBaselineMemberLots(): CoopMemberLot[] {
@@ -35,6 +57,7 @@ function buildBaselineMemberLots(): CoopMemberLot[] {
       usEpaEligible: true,
       omriOrganicEligible: false,
       integrityHash: makeQuickSyncHash('coop-m1'),
+      isSample: true,
     },
     {
       id: 'coop-m2',
@@ -48,11 +71,11 @@ function buildBaselineMemberLots(): CoopMemberLot[] {
       safeHarvestDate: addDaysIso(today, -4),
       daysRemaining: 0,
       status: 'SAFE',
-      // Domestic PHI cleared, but Mancozeb is disqualified for EU export container!
       euExportEligible: false,
       usEpaEligible: true,
       omriOrganicEligible: false,
       integrityHash: makeQuickSyncHash('coop-m2'),
+      isSample: true,
     },
     {
       id: 'coop-m3',
@@ -70,6 +93,7 @@ function buildBaselineMemberLots(): CoopMemberLot[] {
       usEpaEligible: true,
       omriOrganicEligible: true,
       integrityHash: makeQuickSyncHash('coop-m3'),
+      isSample: true,
     },
     {
       id: 'coop-m4',
@@ -87,6 +111,7 @@ function buildBaselineMemberLots(): CoopMemberLot[] {
       usEpaEligible: true,
       omriOrganicEligible: false,
       integrityHash: makeQuickSyncHash('coop-m4'),
+      isSample: true,
     },
   ];
 }
@@ -98,21 +123,90 @@ const MARKETS: { id: MarketTarget; label: string; hint: string }[] = [
   { id: 'organic_omri', label: 'Organic', hint: 'OMRI-listed inputs only' },
 ];
 
-export function CoopHub({ userRecords }: Props) {
+export function CoopHub({ userRecords, products }: Props) {
   const [targetMarket, setTargetMarket] = useState<MarketTarget>('eu_export');
+  const [session, setSession] = useState<CoopSession | null>(() => loadCoopSession());
+  const [liveLots, setLiveLots] = useState<CoopMemberLot[]>([]);
+  const [liveMode, setLiveMode] = useState<'firestore' | 'local'>('local');
+  const [showSamples, setShowSamples] = useState<boolean>(() => !loadCoopSession());
 
-  const userPlots = summarizePlots(userRecords);
-  const userLots: CoopMemberLot[] = userPlots.map((p, idx) => ({
+  // Join / Create form state
+  const [codeInput, setCodeInput] = useState('');
+  const [growerInput, setGrowerInput] = useState('Adebayo Farms');
+  const [farmCodeInput, setFarmCodeInput] = useState('FARM-01');
+  const [coopNameInput, setCoopNameInput] = useState('GreenValley Growers Co-op');
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const userPlots = summarizePlots(userRecords, formatIsoDate(new Date()), products);
+
+  // Sync user's confirmed plots into the active Co-op room whenever records change
+  useEffect(() => {
+    if (!session) return;
+    void syncPlotsToCoopRoom(session, userPlots);
+  }, [session, userRecords, products]);
+
+  // Subscribe to real-time updates in the active Co-op room
+  useEffect(() => {
+    if (!session) {
+      setLiveLots([]);
+      return;
+    }
+    return subscribeCoopLots(session.code, (lots, src) => {
+      setLiveLots(lots);
+      setLiveMode(src);
+    });
+  }, [session]);
+
+  async function handleJoinOrCreate(codeToUse: string, customCoopName?: string) {
+    setJoining(true);
+    setJoinError(null);
+    try {
+      const res = await joinOrCreateCoopRoom({
+        code: codeToUse,
+        coopName: customCoopName,
+        growerName: growerInput,
+        farmCode: farmCodeInput,
+      });
+      setSession(res.session);
+      setLiveMode(res.mode);
+      setShowSamples(false);
+      await syncPlotsToCoopRoom(res.session, userPlots);
+    } catch (err) {
+      setJoinError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  function handleLeaveRoom() {
+    saveCoopSession(null);
+    setSession(null);
+    setLiveLots([]);
+    setShowSamples(true);
+  }
+
+  function handleCopyCode() {
+    if (!session) return;
+    void navigator.clipboard?.writeText(session.code);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  }
+
+  // Fallback local lots when not in a live Co-op room yet
+  const soloUserLots: CoopMemberLot[] = userPlots.map((p, idx) => ({
     id: `you-${idx}`,
     growerName: 'Your farm',
     farmCode: 'YOU-01',
     plot: p.plot,
     crop: p.crop,
-    estimatedKg: 2400,
+    estimatedKg: Math.max(100, Math.round((p.plotAreaHa || 1) * 1200)),
     lastProduct: p.latestRecord.productName,
     lastSprayDate: p.latestRecord.sprayDate,
     safeHarvestDate: p.safeHarvestDate,
     daysRemaining: p.daysRemaining,
+    repeatSprays14d: p.repeatWarning?.count14d ?? 1,
     status: p.status,
     euExportEligible: p.euExportEligible,
     usEpaEligible: p.usEpaEligible,
@@ -121,7 +215,8 @@ export function CoopHub({ userRecords }: Props) {
     isCurrentUser: true,
   }));
 
-  const allLots = [...userLots, ...buildBaselineMemberLots()];
+  const baseLots = session ? liveLots : soloUserLots;
+  const allLots = showSamples ? [...baseLots, ...buildBaselineMemberLots()] : baseLots;
 
   function gate(lot: CoopMemberLot): { kind: 'cleared' | 'waiting' | 'held'; reason: string } {
     if (lot.daysRemaining > 0) {
@@ -161,6 +256,132 @@ export function CoopHub({ userRecords }: Props) {
         </div>
       </div>
 
+      {/* Live Multi-Device Co-op Room Card */}
+      <section className="card coop-room-card">
+        {session ? (
+          <div className="coop-live-bar">
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="badge badge-safe">
+                  <Radio size={12} />
+                  {liveMode === 'firestore' ? 'Live Firestore room' : 'Live local room'}
+                </span>
+                <strong style={{ fontSize: '1.05rem' }}>{session.coopName}</strong>
+              </div>
+              <p className="small muted" style={{ marginTop: 4 }}>
+                Signed in as <strong>{session.growerName}</strong> ({session.farmCode}). Open Haven
+                on a second phone or laptop and enter this code to watch member lots update live.
+              </p>
+            </div>
+
+            <div className="coop-code-actions">
+              <button
+                type="button"
+                className="coop-code-pill"
+                onClick={handleCopyCode}
+                title="Copy 6-character Co-op join code"
+              >
+                <span>Code</span>
+                <code>{session.code}</code>
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleLeaveRoom}
+                title="Leave this Co-op room"
+              >
+                <LogOut size={14} />
+                Leave
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="card-head" style={{ marginBottom: 14 }}>
+              <div>
+                <h2 className="card-title">
+                  <Radio size={18} /> Join or start a live Co-op room
+                </h2>
+                <p className="card-sub">
+                  Share a 6-character code across member phones and the packhouse desk. Every
+                  confirmed plot syncs here in real time.
+                </p>
+              </div>
+            </div>
+
+            <div className="draft-grid" style={{ marginBottom: 12 }}>
+              <label className="field">
+                <span>Your farm or grower name</span>
+                <input
+                  className="input"
+                  type="text"
+                  value={growerInput}
+                  onChange={(e) => setGrowerInput(e.target.value)}
+                  placeholder="e.g. Adebayo Farms"
+                />
+              </label>
+              <label className="field">
+                <span>Member / lot code</span>
+                <input
+                  className="input"
+                  type="text"
+                  value={farmCodeInput}
+                  onChange={(e) => setFarmCodeInput(e.target.value)}
+                  placeholder="e.g. FARM-01"
+                />
+              </label>
+              <label className="field">
+                <span>Have a Co-op code?</span>
+                <input
+                  className="input mono"
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(normalizeCoopCode(e.target.value))}
+                  placeholder="e.g. OYO204"
+                />
+              </label>
+              <label className="field">
+                <span>Co-op name (if starting new)</span>
+                <input
+                  className="input"
+                  type="text"
+                  value={coopNameInput}
+                  onChange={(e) => setCoopNameInput(e.target.value)}
+                  placeholder="e.g. Valley Tomato Co-op"
+                />
+              </label>
+            </div>
+
+            {joinError && (
+              <p className="small text-alert" style={{ marginBottom: 10 }}>
+                {joinError}
+              </p>
+            )}
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={joining || codeInput.trim().length < 4}
+                onClick={() => void handleJoinOrCreate(codeInput, coopNameInput)}
+              >
+                Join code {codeInput ? `“${codeInput}”` : ''}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={joining}
+                onClick={() => void handleJoinOrCreate(generateCoopCode(), coopNameInput)}
+              >
+                <Plus size={16} />
+                Create new 6-letter code
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
       <section className="card">
         <div className="card-head" style={{ marginBottom: 12 }}>
           <div>
@@ -169,6 +390,14 @@ export function CoopHub({ userRecords }: Props) {
             </h2>
             <p className="card-sub">{market.hint}</p>
           </div>
+          <label className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={showSamples}
+              onChange={(e) => setShowSamples(e.target.checked)}
+            />
+            Include 4 demo member lots
+          </label>
         </div>
         <div className="segmented" role="tablist" aria-label="Destination market">
           {MARKETS.map((m) => (
@@ -220,57 +449,87 @@ export function CoopHub({ userRecords }: Props) {
         <div className="card-head">
           <div>
             <h2 className="card-title">
-              <Users size={18} /> Member lots
+              <Users size={18} /> Member lots ({allLots.length})
             </h2>
             <p className="card-sub">
-              Your plots come from your own diary. The other members are sample data for this demo.
+              {session
+                ? `Live lots synced to room ${session.code}.${
+                    showSamples ? ' Demo lots are badged Sample.' : ''
+                  }`
+                : 'Start or join a live Co-op code above so multiple phones update this gate in real time.'}
             </p>
           </div>
         </div>
-        <div className="lot-list">
-          {decided.map(({ lot, g }) => (
-            <div
-              key={lot.id}
-              className={`lot is-${g.kind} ${lot.isCurrentUser ? 'is-you' : ''}`}
-            >
-              <div className="lot-who">
-                <strong>
-                  {lot.growerName}{' '}
-                  {!lot.isCurrentUser && <span className="sample-tag">Sample</span>}
-                </strong>
-                <span>
-                  {cropGlyph(lot.crop)} {lot.plot} · {lot.crop} · {lot.estimatedKg.toLocaleString()} kg
-                </span>
-              </div>
-              <div className="lot-detail">
-                <span>
-                  Last spray <b>{lot.lastProduct.split(' (')[0]}</b>
-                </span>
-                <span>
-                  Safe from <b>{formatDisplayDate(lot.safeHarvestDate)}</b>
-                </span>
-                <span className="hash" title={lot.integrityHash}>
-                  <Lock size={11} />
-                  {lot.integrityHash.slice(0, 10)}
-                </span>
-              </div>
-              <span
-                className={`badge ${
-                  g.kind === 'cleared' ? 'badge-safe' : g.kind === 'waiting' ? 'badge-wait' : 'badge-restricted'
-                }`}
+        {allLots.length === 0 ? (
+          <div className="empty">
+            <span className="empty-art">
+              <Users size={24} />
+            </span>
+            <h3>No member lots in room {session?.code} yet</h3>
+            <p>Log and confirm a spray on this device or another phone joined to {session?.code}.</p>
+          </div>
+        ) : (
+          <div className="lot-list">
+            {decided.map(({ lot, g }) => (
+              <div
+                key={lot.id}
+                className={`lot is-${g.kind} ${lot.isCurrentUser ? 'is-you' : ''}`}
               >
-                {g.kind === 'cleared' ? (
-                  <CheckCircle2 size={13} />
-                ) : g.kind === 'waiting' ? (
-                  <Clock size={13} />
-                ) : (
-                  <ShieldAlert size={13} />
-                )}
-                {g.reason}
-              </span>
-            </div>
-          ))}
-        </div>
+                <div className="lot-who">
+                  <strong>
+                    {lot.growerName} ({lot.farmCode}){' '}
+                    {lot.isSample ? (
+                      <span className="sample-tag">Sample</span>
+                    ) : (
+                      <span className="badge badge-safe" style={{ padding: '1px 7px', fontSize: '0.68rem' }}>
+                        Live
+                      </span>
+                    )}
+                  </strong>
+                  <span>
+                    {cropGlyph(lot.crop)} {lot.plot} · {lot.crop} ·{' '}
+                    {lot.estimatedKg.toLocaleString()} kg
+                  </span>
+                </div>
+                <div className="lot-detail">
+                  <span>
+                    Last spray <b>{lot.lastProduct.split(' (')[0]}</b>
+                  </span>
+                  <span>
+                    Safe from <b>{formatDisplayDate(lot.safeHarvestDate)}</b>
+                  </span>
+                  {typeof lot.repeatSprays14d === 'number' && lot.repeatSprays14d >= 2 && (
+                    <span className="badge badge-wait" title="Repeated active/class within 14 days">
+                      <Repeat size={11} /> {lot.repeatSprays14d}× in 14d
+                    </span>
+                  )}
+                  <span className="hash" title={lot.integrityHash}>
+                    <Lock size={11} />
+                    {lot.integrityHash.slice(0, 10)}
+                  </span>
+                </div>
+                <span
+                  className={`badge ${
+                    g.kind === 'cleared'
+                      ? 'badge-safe'
+                      : g.kind === 'waiting'
+                        ? 'badge-wait'
+                        : 'badge-restricted'
+                  }`}
+                >
+                  {g.kind === 'cleared' ? (
+                    <CheckCircle2 size={13} />
+                  ) : g.kind === 'waiting' ? (
+                    <Clock size={13} />
+                  ) : (
+                    <ShieldAlert size={13} />
+                  )}
+                  {g.reason}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </>
   );

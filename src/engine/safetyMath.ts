@@ -2,6 +2,7 @@ import {
   HarvestSafetyState,
   PlotSafetySummary,
   ProductEntry,
+  RepeatSprayWarning,
   SprayRecord,
 } from '../types';
 
@@ -92,12 +93,9 @@ export function matchProductFromTable(
   if (mentioned.length > 0) return mentioned[0];
 
   for (const p of products) {
-    // The text is a fragment of one product name ("ridomil" for "ridomil gold").
     if (q.length >= 4 && productTerms(p).some((c) => containsWord(c, q))) return p;
   }
 
-  // Typo tolerance. Short words get none, so ordinary words ("shed", "from") can never
-  // drift onto a product: a wrong product here would mean a wrong safe-harvest date.
   const tokens = q.split(/[\s,/.;:!?()-]+/).filter((t) => t.length >= 4);
   let bestProduct: ProductEntry | null = null;
   let bestDistance = Infinity;
@@ -138,16 +136,11 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** True when `term` appears in `text` as whole word(s), not inside another word. */
 function containsWord(text: string, term: string): boolean {
   if (!term) return false;
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
 }
 
-/**
- * Products named in the text by id, ingredient, brand or alias as whole words,
- * ordered by where they are first mentioned.
- */
 export function findMentionedProducts(text: string, products: ProductEntry[]): ProductEntry[] {
   const lower = text.toLowerCase();
   const hits: { p: ProductEntry; at: number }[] = [];
@@ -202,7 +195,8 @@ export function computeSafetyIntervals(
   product: ProductEntry,
   crop: string,
   sprayDateIso: string,
-  todayIso: string = formatIsoDate(new Date())
+  todayIso: string = formatIsoDate(new Date()),
+  loggedAtMs?: number
 ): {
   phiDays: number;
   reiHours: number;
@@ -211,6 +205,7 @@ export function computeSafetyIntervals(
   daysRemaining: number;
   status: HarvestSafetyState;
   reentrySafe: boolean;
+  reiMinutesRemaining: number;
 } {
   const normalizedCrop = normalizeCropName(crop);
   const phiDays = product.cropPhiDays[normalizedCrop] ?? product.defaultPhiDays;
@@ -218,9 +213,16 @@ export function computeSafetyIntervals(
   const daysRemaining = diffDaysIso(todayIso, safeHarvestDate);
 
   const [y, m, d] = sprayDateIso.split('-').map(Number);
-  const sprayStart = new Date(y, m - 1, d, 8, 0, 0);
-  const safeReentryDate = new Date(sprayStart.getTime() + product.reiHours * 60 * 60 * 1000);
-  const reentrySafe = Date.now() >= safeReentryDate.getTime();
+  // If sprayed today and we have the creation timestamp, start the REI clock at confirmation time;
+  // otherwise start at 08:00 local on sprayDate.
+  let sprayStartMs = new Date(y, m - 1, d, 8, 0, 0).getTime();
+  if (loggedAtMs && sprayDateIso === todayIso) {
+    sprayStartMs = loggedAtMs;
+  }
+  const safeReentryMs = sprayStartMs + product.reiHours * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const reiMinutesRemaining = Math.max(0, Math.ceil((safeReentryMs - nowMs) / 60_000));
+  const reentrySafe = reiMinutesRemaining === 0;
 
   let status: HarvestSafetyState = daysRemaining <= 0 ? 'SAFE' : 'WAIT';
   if (product.restrictedWarning && daysRemaining > 0) {
@@ -231,16 +233,75 @@ export function computeSafetyIntervals(
     phiDays,
     reiHours: product.reiHours,
     safeHarvestDate,
-    safeReentryIso: safeReentryDate.toISOString(),
+    safeReentryIso: new Date(safeReentryMs).toISOString(),
     daysRemaining: Math.max(0, daysRemaining),
     status,
     reentrySafe,
+    reiMinutesRemaining,
   };
+}
+
+/**
+ * Pure diary-based repeat-spray & mode-of-action stacking detector.
+ * Flags when the same active ingredient OR same IRAC/FRAC chemical group is applied
+ * multiple times to the same plot within 14 days (residue stacking + resistance risk).
+ */
+export function evaluateRepeatSprays(
+  plotRecords: SprayRecord[],
+  products: ProductEntry[] = []
+): RepeatSprayWarning | undefined {
+  if (plotRecords.length < 2) return undefined;
+  const sorted = [...plotRecords].sort((a, b) => b.sprayDate.localeCompare(a.sprayDate));
+  const latest = sorted[0];
+  const groupById = new Map(products.map((p) => [p.id, p.chemicalGroup]));
+
+  const sameActive14d = sorted.filter(
+    (r) =>
+      r.productId === latest.productId &&
+      Math.abs(diffDaysIso(r.sprayDate, latest.sprayDate)) <= 14
+  );
+  const sameActive30d = sorted.filter(
+    (r) =>
+      r.productId === latest.productId &&
+      Math.abs(diffDaysIso(r.sprayDate, latest.sprayDate)) <= 30
+  );
+
+  if (sameActive14d.length >= 2) {
+    const shortName = latest.productName.split(' (')[0];
+    return {
+      kind: 'same_active',
+      count14d: sameActive14d.length,
+      count30d: sameActive30d.length,
+      label: `Repeat active (${sameActive14d.length}× in 14d)`,
+      detail: `${shortName} (${latest.activeIngredient}) was applied ${sameActive14d.length} times on this plot within 14 days. Back-to-back sprays can stack crop residue above MRLs even after a single waiting period ends, and speed up pest resistance.`,
+    };
+  }
+
+  const latestGroup = groupById.get(latest.productId);
+  if (latestGroup) {
+    const sameGroup14d = sorted.filter(
+      (r) =>
+        groupById.get(r.productId) === latestGroup &&
+        Math.abs(diffDaysIso(r.sprayDate, latest.sprayDate)) <= 14
+    );
+    if (sameGroup14d.length >= 2) {
+      return {
+        kind: 'same_group',
+        count14d: sameGroup14d.length,
+        count30d: sameGroup14d.length,
+        label: `Same class (${sameGroup14d.length}× in 14d)`,
+        detail: `${sameGroup14d.length} sprays from ${latestGroup} within 14 days on this plot. Switching brand names inside the same chemical group still stacks class residue and resistance.`,
+      };
+    }
+  }
+
+  return undefined;
 }
 
 export function summarizePlots(
   records: SprayRecord[],
-  todayIso: string = formatIsoDate(new Date())
+  todayIso: string = formatIsoDate(new Date()),
+  products: ProductEntry[] = []
 ): PlotSafetySummary[] {
   const groups = new Map<string, SprayRecord[]>();
 
@@ -252,6 +313,7 @@ export function summarizePlots(
   }
 
   const summaries: PlotSafetySummary[] = [];
+  const nowMs = Date.now();
 
   for (const list of groups.values()) {
     const sortedBySafeDate = [...list].sort((a, b) =>
@@ -259,13 +321,21 @@ export function summarizePlots(
     );
     const strictest = sortedBySafeDate[0];
 
-    const sortedBySprayDate = [...list].sort((a, b) =>
-      b.sprayDate.localeCompare(a.sprayDate)
+    const sortedBySprayDate = [...list].sort(
+      (a, b) =>
+        b.sprayDate.localeCompare(a.sprayDate) || b.createdAt.localeCompare(a.createdAt)
     );
     const latest = sortedBySprayDate[0];
 
     const daysRemaining = Math.max(0, diffDaysIso(todayIso, strictest.safeHarvestDate));
-    const reentrySafe = Date.now() >= new Date(latest.safeReentryIso).getTime();
+    const safeReentryMs = new Date(latest.safeReentryIso).getTime();
+    const reiMinutesRemaining = Number.isNaN(safeReentryMs)
+      ? 0
+      : Math.max(0, Math.ceil((safeReentryMs - nowMs) / 60_000));
+    const reentrySafe = reiMinutesRemaining === 0;
+
+    const areaRecord = sortedBySprayDate.find((r) => typeof r.plotAreaHa === 'number' && r.plotAreaHa > 0);
+    const plotAreaHa = areaRecord?.plotAreaHa ?? 1.0;
 
     const euExportEligible = list.every((r) => r.markets?.euExportAllowed !== false);
     const usEpaEligible = list.every((r) => r.markets?.usEpaAllowed !== false);
@@ -276,18 +346,23 @@ export function summarizePlots(
       status = 'RESTRICTED';
     }
 
+    const repeatWarning = evaluateRepeatSprays(list, products);
+
     summaries.push({
       plot: latest.plot,
       crop: latest.crop,
+      plotAreaHa,
       latestRecord: latest,
       recordCount: list.length,
       safeHarvestDate: strictest.safeHarvestDate,
       daysRemaining,
       status,
       reentrySafe,
+      reiMinutesRemaining,
       euExportEligible,
       usEpaEligible,
       omriOrganicEligible,
+      repeatWarning,
       restrictedWarning: strictest.restrictedWarning,
     });
   }

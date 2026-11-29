@@ -242,3 +242,81 @@ test('a label photo read after the fact sets the product, and nothing else is gu
   assert.equal(kept.entries[0].matchedProductId, null);
   assert.match(kept.note, /doesn't look like a pesticide/);
 });
+
+
+// ---------------------------------------------------------------------------
+// Sourced label citations, repeat-spray stacking, REI countdowns & Farm Shelf
+// ---------------------------------------------------------------------------
+import { evaluateRepeatSprays } from '../src/engine/safetyMath';
+import { shelfRecordToProductEntry } from '../src/services/shelf';
+import type { SprayRecord } from '../src/types';
+
+test('every bundled product cites a registered label and mode-of-action group', () => {
+  assert.ok(DEFAULT_PRODUCTS.length >= 30);
+  for (const p of DEFAULT_PRODUCTS) {
+    assert.ok(p.labelCitation && p.labelCitation.length > 5, `${p.id} missing labelCitation`);
+    assert.ok(p.chemicalGroup && p.chemicalGroup.length > 3, `${p.id} missing chemicalGroup`);
+  }
+});
+
+test('repeat-spray detector flags both repeated active ingredient and same IRAC/FRAC class', () => {
+  const makeRec = (id: string, productId: string, productName: string, active: string, date: string): SprayRecord => ({
+    id,
+    rawInput: 'test',
+    productId,
+    productName,
+    activeIngredient: active,
+    crop: 'tomato',
+    plot: 'North Block',
+    sprayDate: date,
+    phiDays: 5,
+    reiHours: 24,
+    safeHarvestDate: date,
+    safeReentryIso: `${date}T20:00:00.000Z`,
+    confirmedByFarmer: true,
+    integrityHash: 'sha256:0000000000000000',
+    syncStatus: 'local_only',
+    inferenceRoute: 'DETERMINISTIC_FALLBACK',
+    createdAt: `${date}T08:00:00.000Z`,
+  });
+
+  // 1. Same active ingredient twice within 14 days
+  const sameActive = evaluateRepeatSprays(
+    [
+      makeRec('r2', 'lambda-cyhalothrin', 'Karate Zeon', 'Lambda-cyhalothrin', '2026-11-28'),
+      makeRec('r1', 'lambda-cyhalothrin', 'Karate Zeon', 'Lambda-cyhalothrin', '2026-11-20'),
+    ],
+    DEFAULT_PRODUCTS
+  );
+  assert.equal(sameActive?.kind, 'same_active');
+  assert.equal(sameActive?.count14d, 2);
+
+  // 2. Different brands/actives in the same Pyrethroid (IRAC 3A) group within 14 days
+  const sameClass = evaluateRepeatSprays(
+    [
+      makeRec('r2', 'deltamethrin', 'Decis', 'Deltamethrin', '2026-11-28'),
+      makeRec('r1', 'lambda-cyhalothrin', 'Karate Zeon', 'Lambda-cyhalothrin', '2026-11-21'),
+    ],
+    DEFAULT_PRODUCTS
+  );
+  assert.equal(sameClass?.kind, 'same_group');
+  assert.equal(sameClass?.count14d, 2);
+});
+
+test('grower bottle-label shelf entries keep grower citation and hold automated EU/US export', () => {
+  const entry = shelfRecordToProductEntry({
+    id: 'shelf-neemguard-1a2b',
+    brandName: 'NeemGuard EC',
+    activeIngredient: 'Azadirachtin 0.3%',
+    category: 'insecticide',
+    defaultPhiDays: 3,
+    reiHours: 4,
+    registrationNumber: 'NAF-9921',
+    confirmedByFarmer: true,
+    createdAt: '2026-11-29T00:00:00.000Z',
+  });
+  assert.equal(entry.sourceType, 'grower_bottle_label');
+  assert.equal(entry.defaultPhiDays, 3);
+  assert.equal(entry.markets.euExportAllowed, false);
+  assert.equal(entry.markets.usEpaAllowed, false);
+});

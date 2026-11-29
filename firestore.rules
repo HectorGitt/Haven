@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model — HarvestSafe
+// Assumed Data Model — Haven
 // ===============================================================
 //
 // This security rules file assumes and enforces the following data structures:
@@ -13,7 +13,7 @@ rules_version = '2';
 //    Required Fields:
 //      - id: string (required, 1..128 chars, == recordId, immutable) - Record identifier
 //      - rawInput: string (required, 1..1000 chars) - Original grower voice/text note
-//      - productId: string (required, 1..120 chars) - Verified reference table product ID
+//      - productId: string (required, 1..120 chars) - Reference table or shelf product ID
 //      - productName: string (required, 1..200 chars) - Display brand + active ID
 //      - activeIngredient: string (required, 1..200 chars) - Active chemical ingredient
 //      - crop: string (required, 1..80 chars) - Normalized crop name
@@ -35,8 +35,29 @@ rules_version = '2';
 //      - inferenceRoute: string (optional, enum: 'ON_DEVICE_FIREBASE' | 'ON_DEVICE_CHROME_API' | 'CLOUD_FIREBASE' | 'DETERMINISTIC_FALLBACK')
 //      - ownerUid: string (optional, 1..128 chars, == request.auth.uid, immutable)
 //      - updatedAt: string (10..64 chars, ISO-8601) or timestamp (optional)
+//      - plotAreaHa: int or float (optional, > 0 and <= 10000) - Treated plot area in hectares
+//      - rainMm3h: int or float (optional, >= 0 and <= 2000) - Forecast/observed rainfall (mm in 3h)
+//      - sourceType: string (optional, enum: 'verified_table' | 'grower_bottle_label') - Safety interval source
 //
-// 2. Collection: lot_passports/{passportId}
+// 2. Collection: users/{userId}/shelf_products/{productId}
+//    Purpose: Private per-grower Bottle-Label Farm Shelf products confirmed by the grower.
+//    Document ID: {productId} (1..120 chars, must match data.id, immutable)
+//    Access Pattern: Strictly private to owner (`isOwner(userId)`).
+//    Required Fields:
+//      - id: string (required, 1..120 chars, == productId, immutable) - Shelf product identifier
+//      - brandName: string (required, 1..200 chars) - Printed container trade name
+//      - activeIngredient: string (required, 1..200 chars) - Printed active ingredient
+//      - category: string (required, enum: 'insecticide' | 'fungicide' | 'herbicide' | 'acaricide')
+//      - defaultPhiDays: int (required, 0..365) - Label Pre-Harvest Interval in days
+//      - reiHours: int (required, 0..720) - Label Re-Entry Interval in hours
+//      - confirmedByFarmer: bool (required, must equal true) - Mandatory grower verification gate
+//      - createdAt: string (required, 10..64 chars, ISO-8601 date/datetime, immutable)
+//    Optional Fields:
+//      - registrationNumber: string (optional, 0..120 chars)
+//      - labelCitation: string (optional, 0..300 chars)
+//      - updatedAt: string (10..64 chars, ISO-8601) or timestamp (optional)
+//
+// 3. Collection: lot_passports/{passportId}
 //    Purpose: Public QR Harvest Compliance Passports shared with cooperative buyers
 //             and food-safety inspectors at /verify/{passportId} (zero PII).
 //    Document ID: {passportId} (1..128 chars)
@@ -54,6 +75,44 @@ rules_version = '2';
 //      - id, passportId, lotCode, regionId, standardName, status, phiDays, reiHours,
 //        productName, activeIngredient, lastSprayDate, recordCount, euExportEligible,
 //        usEpaEligible, omriOrganicEligible, restrictedWarning, summary, updatedAt
+//
+// 4. Collection: coops/{coopCode} and Subcollection: coops/{coopCode}/lots/{lotId}
+//    Purpose: Live multi-device Cooperative truck/container loading gate rooms (zero PII).
+//    Document ID: {coopCode} matching ^[A-Z0-9-]{4,16}$; {lotId} (1..128 chars).
+//    Access Pattern:
+//      - coops/{coopCode}: Authenticated single-doc `get`, `list` denied (`false`) to prevent
+//        enumerating cooperative codes; `create` binds `createdByUid == request.auth.uid`;
+//        `update` preserves immutable `code`, `createdByUid`, `createdAt`; `delete` by `createdByUid`.
+//      - coops/{coopCode}/lots/{lotId}: Authenticated `get` and `list` for members holding `coopCode`;
+//        `create` binds `ownerUid == request.auth.uid`; `update` and `delete` restricted to `ownerUid`.
+//    coops/{coopCode} Fields:
+//      - code: string (required, == coopCode, immutable)
+//      - name: string (required, 1..120 chars)
+//      - createdByUid: string (required, 1..128 chars, == request.auth.uid on create, immutable)
+//      - createdAt: string (required, 10..64 chars, ISO-8601, immutable)
+//      - regionId: string (optional, 1..40 chars)
+//      - targetMarket: string (optional, enum: 'eu_export' | 'us_epa' | 'domestic' | 'organic_omri')
+//      - updatedAt: string (10..64 chars, ISO-8601) or timestamp (optional)
+//    coops/{coopCode}/lots/{lotId} Fields:
+//      - id: string (required, 1..128 chars, == lotId, immutable)
+//      - ownerUid: string (required, 1..128 chars, == request.auth.uid, immutable)
+//      - growerName: string (required, 1..120 chars)
+//      - farmCode: string (required, 1..40 chars)
+//      - plot: string (required, 1..120 chars)
+//      - crop: string (required, 1..80 chars)
+//      - estimatedKg: int (required, 1..1000000)
+//      - lastProduct: string (required, 1..200 chars)
+//      - lastSprayDate: string (required, 10..64 chars, ISO-8601)
+//      - safeHarvestDate: string (required, 10..64 chars, ISO-8601)
+//      - status: string (required, enum: 'SAFE' | 'WAIT' | 'RESTRICTED')
+//      - euExportEligible: bool (required)
+//      - usEpaEligible: bool (required)
+//      - omriOrganicEligible: bool (required)
+//      - integrityHash: string (required, 6..128 chars)
+//      - updatedAt: string (10..64 chars, ISO-8601) or timestamp (required)
+//      - createdAt: string (10..64 chars, ISO-8601) or timestamp (optional, immutable if set)
+//      - daysRemaining: int (optional, 0..365)
+//      - repeatSprays14d: int (optional, 0..100)
 //
 // ===============================================================
 
@@ -126,46 +185,12 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Validate required string field type and character length bounds
-    function validStringLength(field, minLen, maxLen) {
-      return (field in request.resource.data) &&
-             request.resource.data[field] is string &&
-             request.resource.data[field].size() >= minLen &&
-             request.resource.data[field].size() <= maxLen;
-    }
-
-    // Validate optional string field (omitted, null, or bounded string)
-    function isValidOptionalString(field, minLen, maxLen) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             (request.resource.data[field] is string &&
-              request.resource.data[field].size() >= minLen &&
-              request.resource.data[field].size() <= maxLen);
-    }
-
-    // Validate optional boolean field (omitted, null, or bool)
-    function isValidOptionalBool(field) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             request.resource.data[field] is bool;
-    }
-
-    // Validate optional bounded integer field
-    function isValidOptionalInt(field, minVal, maxVal) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             (request.resource.data[field] is int &&
-              request.resource.data[field] >= minVal &&
-              request.resource.data[field] <= maxVal);
-    }
-
-    // Validate optional bounded number (int or float) field
-    function isValidOptionalNumber(field, minVal, maxVal) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             ((request.resource.data[field] is int || request.resource.data[field] is float) &&
-              request.resource.data[field] >= minVal &&
-              request.resource.data[field] <= maxVal);
+    // Validate cooperative room code format
+    function isValidCoopCode(coopCode) {
+      return coopCode is string &&
+             coopCode.size() >= 4 &&
+             coopCode.size() <= 16 &&
+             coopCode.matches("^[A-Z0-9-]{4,16}$");
     }
 
     // Validate ISO-8601 calendar date (YYYY-MM-DD) or full ISO-8601 datetime string
@@ -176,19 +201,50 @@ service cloud.firestore {
              dateStr.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?)?$");
     }
 
-    // Validate optional ISO-8601 date/datetime string
-    function isValidOptionalIsoDate(field) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             isValidIsoDateOrDateTime(request.resource.data[field]);
+    // Lean value-level helpers (bind field value once via data.field or data.get(field, null)
+    // to keep rules AST evaluation count well below Firestore's per-request budget)
+    function reqStr(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
     }
 
-    // Validate optional updatedAt (ISO string or Firestore server timestamp)
-    function isValidOptionalTimestampOrIso(field) {
-      return !(field in request.resource.data) ||
-             request.resource.data[field] == null ||
-             request.resource.data[field] is timestamp ||
-             isValidIsoDateOrDateTime(request.resource.data[field]);
+    function reqInt(v, minVal, maxVal) {
+      return v is int && v >= minVal && v <= maxVal;
+    }
+
+    function reqTimestampOrIso(v) {
+      return v is timestamp || isValidIsoDateOrDateTime(v);
+    }
+
+    function optStr(v, minLen, maxLen) {
+      return v == null || (v is string && v.size() >= minLen && v.size() <= maxLen);
+    }
+
+    function optInt(v, minVal, maxVal) {
+      return v == null || (v is int && v >= minVal && v <= maxVal);
+    }
+
+    function optNum(v, minVal, maxVal) {
+      return v == null || ((v is int || v is float) && v >= minVal && v <= maxVal);
+    }
+
+    function optPosNum(v, maxVal) {
+      return v == null || ((v is int || v is float) && v > 0 && v <= maxVal);
+    }
+
+    function optBool(v) {
+      return v == null || v is bool;
+    }
+
+    function optEnum(v, allowed) {
+      return v == null || (v is string && v in allowed);
+    }
+
+    function optIsoDate(v) {
+      return v == null || isValidIsoDateOrDateTime(v);
+    }
+
+    function optTimestampOrIso(v) {
+      return v == null || v is timestamp || isValidIsoDateOrDateTime(v);
     }
 
     // Validate MarketClearance map structure and bounds
@@ -199,16 +255,11 @@ service cloud.firestore {
              markets.euExportAllowed is bool &&
              markets.usEpaAllowed is bool &&
              markets.omriOrganic is bool &&
-             (!('euMrlNote' in markets) ||
-              markets.euMrlNote == null ||
-              (markets.euMrlNote is string && markets.euMrlNote.size() <= 500));
+             optStr(markets.get('euMrlNote', null), 0, 500);
     }
 
-    // Validate optional markets field
-    function isValidOptionalMarkets() {
-      return !('markets' in request.resource.data) ||
-             request.resource.data.markets == null ||
-             isValidMarketsMap(request.resource.data.markets);
+    function optMarkets(v) {
+      return v == null || isValidMarketsMap(v);
     }
 
     // ===============================================================
@@ -216,115 +267,129 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidSprayRecord(data, recordId) {
-      let requiredFields = [
-        'id',
-        'rawInput',
-        'productId',
-        'productName',
-        'activeIngredient',
-        'crop',
-        'plot',
-        'sprayDate',
-        'phiDays',
-        'reiHours',
-        'safeHarvestDate',
-        'confirmedByFarmer',
-        'integrityHash',
-        'createdAt'
-      ];
-
-      let allowedFields = [
-        'id',
-        'rawInput',
-        'productId',
-        'productName',
-        'activeIngredient',
-        'crop',
-        'plot',
-        'sprayDate',
-        'phiDays',
-        'reiHours',
-        'safeHarvestDate',
-        'safeReentryIso',
-        'markets',
-        'restrictedWarning',
-        'confirmedByFarmer',
-        'integrityHash',
-        'gpsCoords',
-        'syncStatus',
-        'inferenceRoute',
-        'createdAt',
-        'ownerUid',
-        'updatedAt'
-      ];
-
-      return hasRequiredFields(requiredFields) &&
-             hasOnlyAllowedFields(allowedFields) &&
+      return hasRequiredFields([
+               'id',
+               'rawInput',
+               'productId',
+               'productName',
+               'activeIngredient',
+               'crop',
+               'plot',
+               'sprayDate',
+               'phiDays',
+               'reiHours',
+               'safeHarvestDate',
+               'confirmedByFarmer',
+               'integrityHash',
+               'createdAt'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id',
+               'rawInput',
+               'productId',
+               'productName',
+               'activeIngredient',
+               'crop',
+               'plot',
+               'sprayDate',
+               'phiDays',
+               'reiHours',
+               'safeHarvestDate',
+               'safeReentryIso',
+               'markets',
+               'restrictedWarning',
+               'confirmedByFarmer',
+               'integrityHash',
+               'gpsCoords',
+               'syncStatus',
+               'inferenceRoute',
+               'createdAt',
+               'ownerUid',
+               'updatedAt',
+               'plotAreaHa',
+               'rainMm3h',
+               'sourceType'
+             ]) &&
              // Required bounded strings & ID binding
-             validStringLength('id', 1, 128) &&
+             reqStr(data.id, 1, 128) &&
              data.id == recordId &&
-             validStringLength('rawInput', 1, 1000) &&
-             validStringLength('productId', 1, 120) &&
-             validStringLength('productName', 1, 200) &&
-             validStringLength('activeIngredient', 1, 200) &&
-             validStringLength('crop', 1, 80) &&
-             validStringLength('plot', 1, 120) &&
-             validStringLength('sprayDate', 10, 40) &&
+             reqStr(data.rawInput, 1, 1000) &&
+             reqStr(data.productId, 1, 120) &&
+             reqStr(data.productName, 1, 200) &&
+             reqStr(data.activeIngredient, 1, 200) &&
+             reqStr(data.crop, 1, 80) &&
+             reqStr(data.plot, 1, 120) &&
+             reqStr(data.sprayDate, 10, 40) &&
              isValidIsoDateOrDateTime(data.sprayDate) &&
-             validStringLength('safeHarvestDate', 10, 40) &&
+             reqStr(data.safeHarvestDate, 10, 40) &&
              isValidIsoDateOrDateTime(data.safeHarvestDate) &&
-             validStringLength('createdAt', 10, 64) &&
+             reqStr(data.createdAt, 10, 64) &&
              isValidIsoDateOrDateTime(data.createdAt) &&
-             validStringLength('integrityHash', 6, 128) &&
+             reqStr(data.integrityHash, 6, 128) &&
              // Required integer safety bounds
-             data.phiDays is int &&
-             data.phiDays >= 0 &&
-             data.phiDays <= 365 &&
-             data.reiHours is int &&
-             data.reiHours >= 0 &&
-             data.reiHours <= 720 &&
+             reqInt(data.phiDays, 0, 365) &&
+             reqInt(data.reiHours, 0, 720) &&
              // Mandatory human-in-the-loop grower confirmation
              data.confirmedByFarmer is bool &&
              data.confirmedByFarmer == true &&
              // Optional fields validation
-             isValidOptionalIsoDate('safeReentryIso') &&
-             isValidOptionalMarkets() &&
-             isValidOptionalString('restrictedWarning', 0, 500) &&
-             isValidOptionalString('gpsCoords', 0, 120) &&
-             (!('syncStatus' in data) ||
-              data.syncStatus in ['synced', 'pending_sync', 'local_only']) &&
-             (!('inferenceRoute' in data) ||
-              data.inferenceRoute in [
-                'ON_DEVICE_FIREBASE',
-                'ON_DEVICE_CHROME_API',
-                'CLOUD_FIREBASE',
-                'DETERMINISTIC_FALLBACK'
-              ]) &&
+             optIsoDate(data.get('safeReentryIso', null)) &&
+             optMarkets(data.get('markets', null)) &&
+             optStr(data.get('restrictedWarning', null), 0, 500) &&
+             optStr(data.get('gpsCoords', null), 0, 120) &&
+             optEnum(data.get('syncStatus', null), ['synced', 'pending_sync', 'local_only']) &&
+             optEnum(data.get('inferenceRoute', null), [
+               'ON_DEVICE_FIREBASE',
+               'ON_DEVICE_CHROME_API',
+               'CLOUD_FIREBASE',
+               'DETERMINISTIC_FALLBACK'
+             ]) &&
              (!('ownerUid' in data) ||
-              (data.ownerUid is string &&
-               data.ownerUid.size() >= 1 &&
-               data.ownerUid.size() <= 128 &&
-               data.ownerUid == request.auth.uid)) &&
-             isValidOptionalTimestampOrIso('updatedAt');
+              (reqStr(data.ownerUid, 1, 128) && data.ownerUid == request.auth.uid)) &&
+             optTimestampOrIso(data.get('updatedAt', null)) &&
+             optPosNum(data.get('plotAreaHa', null), 10000) &&
+             optNum(data.get('rainMm3h', null), 0, 2000) &&
+             optEnum(data.get('sourceType', null), ['verified_table', 'grower_bottle_label']);
     }
 
-    // Cheap optional-field checks on a value already read with data.get(field, null).
-    // The earlier per-field helpers re-read request.resource.data several times per field,
-    // which ran past the rules evaluation budget once a passport carried ~12 fields.
-    function optStr(v, minLen, maxLen) {
-      return v == null || (v is string && v.size() >= minLen && v.size() <= maxLen);
-    }
-
-    function optInt(v, minVal, maxVal) {
-      return v == null || (v is int && v >= minVal && v <= maxVal);
-    }
-
-    function optBool(v) {
-      return v == null || v is bool;
-    }
-
-    function optIsoDate(v) {
-      return v == null || isValidIsoDateOrDateTime(v);
+    function isValidShelfProduct(data, productId) {
+      return hasRequiredFields([
+               'id',
+               'brandName',
+               'activeIngredient',
+               'category',
+               'defaultPhiDays',
+               'reiHours',
+               'confirmedByFarmer',
+               'createdAt'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id',
+               'brandName',
+               'activeIngredient',
+               'category',
+               'defaultPhiDays',
+               'reiHours',
+               'confirmedByFarmer',
+               'createdAt',
+               'registrationNumber',
+               'labelCitation',
+               'updatedAt'
+             ]) &&
+             reqStr(data.id, 1, 120) &&
+             data.id == productId &&
+             reqStr(data.brandName, 1, 200) &&
+             reqStr(data.activeIngredient, 1, 200) &&
+             data.category is string &&
+             data.category in ['insecticide', 'fungicide', 'herbicide', 'acaricide'] &&
+             reqInt(data.defaultPhiDays, 0, 365) &&
+             reqInt(data.reiHours, 0, 720) &&
+             data.confirmedByFarmer is bool &&
+             data.confirmedByFarmer == true &&
+             isValidIsoDateOrDateTime(data.createdAt) &&
+             optStr(data.get('registrationNumber', null), 0, 120) &&
+             optStr(data.get('labelCitation', null), 0, 300) &&
+             optTimestampOrIso(data.get('updatedAt', null));
     }
 
     function isValidLotPassport(data, passportId) {
@@ -341,13 +406,13 @@ service cloud.firestore {
                'ownerUid'
              ]) &&
              // Required fields
-             data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 160 &&
-             data.plot is string && data.plot.size() >= 1 && data.plot.size() <= 120 &&
-             data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 80 &&
+             reqStr(data.farmName, 1, 160) &&
+             reqStr(data.plot, 1, 120) &&
+             reqStr(data.crop, 1, 80) &&
              isValidIsoDateOrDateTime(data.safeHarvestDate) &&
-             data.integrityHash is string && data.integrityHash.size() >= 6 && data.integrityHash.size() <= 128 &&
+             reqStr(data.integrityHash, 6, 128) &&
              data.ownerUid == request.auth.uid &&
-             (isValidIsoDateOrDateTime(data.createdAt) || data.createdAt is timestamp) &&
+             reqTimestampOrIso(data.createdAt) &&
              // The id fields, when present, must match the document id
              (data.get('id', passportId) == passportId) &&
              (data.get('passportId', passportId) == passportId) &&
@@ -367,9 +432,97 @@ service cloud.firestore {
              optBool(data.get('omriOrganicEligible', null)) &&
              optStr(data.get('restrictedWarning', null), 0, 500) &&
              optStr(data.get('summary', null), 0, 2500) &&
-             (data.get('updatedAt', null) == null ||
-              data.updatedAt is timestamp ||
-              isValidIsoDateOrDateTime(data.updatedAt));
+             optTimestampOrIso(data.get('updatedAt', null));
+    }
+
+    function isValidCoopRoom(data, coopCode) {
+      return hasRequiredFields(['code', 'name', 'createdByUid', 'createdAt']) &&
+             hasOnlyAllowedFields([
+               'code',
+               'name',
+               'createdByUid',
+               'createdAt',
+               'regionId',
+               'targetMarket',
+               'updatedAt'
+             ]) &&
+             data.code is string &&
+             data.code == coopCode &&
+             reqStr(data.name, 1, 120) &&
+             reqStr(data.createdByUid, 1, 128) &&
+             isValidIsoDateOrDateTime(data.createdAt) &&
+             optStr(data.get('regionId', null), 1, 40) &&
+             optEnum(data.get('targetMarket', null), [
+               'eu_export',
+               'us_epa',
+               'domestic',
+               'organic_omri'
+             ]) &&
+             optTimestampOrIso(data.get('updatedAt', null));
+    }
+
+    function isValidCoopLot(data, lotId) {
+      return hasRequiredFields([
+               'id',
+               'ownerUid',
+               'growerName',
+               'farmCode',
+               'plot',
+               'crop',
+               'estimatedKg',
+               'lastProduct',
+               'lastSprayDate',
+               'safeHarvestDate',
+               'status',
+               'euExportEligible',
+               'usEpaEligible',
+               'omriOrganicEligible',
+               'integrityHash',
+               'updatedAt'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id',
+               'ownerUid',
+               'growerName',
+               'farmCode',
+               'plot',
+               'crop',
+               'estimatedKg',
+               'lastProduct',
+               'lastSprayDate',
+               'safeHarvestDate',
+               'status',
+               'euExportEligible',
+               'usEpaEligible',
+               'omriOrganicEligible',
+               'integrityHash',
+               'updatedAt',
+               'createdAt',
+               'daysRemaining',
+               'repeatSprays14d'
+             ]) &&
+             reqStr(data.id, 1, 128) &&
+             data.id == lotId &&
+             reqStr(data.ownerUid, 1, 128) &&
+             data.ownerUid == request.auth.uid &&
+             reqStr(data.growerName, 1, 120) &&
+             reqStr(data.farmCode, 1, 40) &&
+             reqStr(data.plot, 1, 120) &&
+             reqStr(data.crop, 1, 80) &&
+             reqInt(data.estimatedKg, 1, 1000000) &&
+             reqStr(data.lastProduct, 1, 200) &&
+             isValidIsoDateOrDateTime(data.lastSprayDate) &&
+             isValidIsoDateOrDateTime(data.safeHarvestDate) &&
+             data.status is string &&
+             data.status in ['SAFE', 'WAIT', 'RESTRICTED'] &&
+             data.euExportEligible is bool &&
+             data.usEpaEligible is bool &&
+             data.omriOrganicEligible is bool &&
+             reqStr(data.integrityHash, 6, 128) &&
+             reqTimestampOrIso(data.updatedAt) &&
+             optTimestampOrIso(data.get('createdAt', null)) &&
+             optInt(data.get('daysRemaining', null), 0, 365) &&
+             optInt(data.get('repeatSprays14d', null), 0, 100);
     }
 
     // ===============================================================
@@ -400,9 +553,30 @@ service cloud.firestore {
                          request.resource.data.createdAt == resource.data.createdAt &&
                          isValidSprayRecord(request.resource.data, recordId);
       }
+
+      // 2. Private per-grower Bottle-Label Farm Shelf products
+      match /shelf_products/{productId} {
+        allow get, list: if isOwner(userId);
+        allow delete: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         productId.size() >= 1 &&
+                         productId.size() <= 120 &&
+                         uidUnchanged() &&
+                         isValidShelfProduct(request.resource.data, productId);
+
+        allow update: if isOwner(userId) &&
+                         productId.size() >= 1 &&
+                         productId.size() <= 120 &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+                         request.resource.data.id == resource.data.id &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         isValidShelfProduct(request.resource.data, productId);
+      }
     }
 
-    // 2. Public QR Harvest Compliance Passports (/verify/{passportId})
+    // 3. Public QR Harvest Compliance Passports (/verify/{passportId})
     match /lot_passports/{passportId} {
       // Single-document lookup by QR capability ID is public; collection listing is denied to prevent farm scraping
       allow get: if true;
@@ -425,7 +599,51 @@ service cloud.firestore {
       allow delete: if isDocOwner('ownerUid');
     }
 
-    // 3. Default Deny for all other collections and subcollections
+    // 4. Live multi-device Cooperative rooms & member lots
+    match /coops/{coopCode} {
+      // Members holding the shared coopCode can look up the room; listing is denied to prevent code enumeration
+      allow get: if isAuthenticated();
+      allow list: if false;
+
+      allow create: if isAuthenticated() &&
+                       isValidCoopCode(coopCode) &&
+                       isValidCoopRoom(request.resource.data, coopCode) &&
+                       request.resource.data.createdByUid == request.auth.uid;
+
+      allow update: if isAuthenticated() &&
+                       isValidCoopCode(coopCode) &&
+                       areImmutableFieldsUnchanged(['code', 'createdByUid', 'createdAt']) &&
+                       isValidCoopRoom(request.resource.data, coopCode) &&
+                       request.resource.data.code == resource.data.code &&
+                       request.resource.data.createdByUid == resource.data.createdByUid &&
+                       request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if isDocOwner('createdByUid');
+
+      match /lots/{lotId} {
+        allow get, list: if isAuthenticated();
+
+        allow create: if isAuthenticated() &&
+                         isValidCoopCode(coopCode) &&
+                         lotId.size() >= 1 &&
+                         lotId.size() <= 128 &&
+                         ownerUidUnchanged() &&
+                         isValidCoopLot(request.resource.data, lotId);
+
+        allow update: if isDocOwner('ownerUid') &&
+                         isValidCoopCode(coopCode) &&
+                         lotId.size() >= 1 &&
+                         lotId.size() <= 128 &&
+                         ownerUidNotModified() &&
+                         areImmutableFieldsUnchanged(['id', 'ownerUid', 'createdAt']) &&
+                         request.resource.data.id == resource.data.id &&
+                         isValidCoopLot(request.resource.data, lotId);
+
+        allow delete: if isDocOwner('ownerUid');
+      }
+    }
+
+    // 5. Default Deny for all other collections and subcollections
     match /{document=**} {
       allow read, write: if false;
     }

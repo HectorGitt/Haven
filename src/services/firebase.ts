@@ -37,13 +37,16 @@ export interface FirebaseRuntime {
   cloudModelName: string;
 }
 
+const metaEnv: Record<string, string | undefined> =
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
+  apiKey: metaEnv.VITE_FIREBASE_API_KEY || '',
+  authDomain: metaEnv.VITE_FIREBASE_AUTH_DOMAIN || '',
+  projectId: metaEnv.VITE_FIREBASE_PROJECT_ID || '',
+  storageBucket: metaEnv.VITE_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: metaEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: metaEnv.VITE_FIREBASE_APP_ID || '',
 };
 
 let runtime: FirebaseRuntime | null = null;
@@ -53,7 +56,7 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   if (runtime) return runtime;
 
   const isConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
-  const defaultCloudModel = import.meta.env.VITE_CLOUD_MODEL || 'gemini-3.8-flash';
+  const defaultCloudModel = metaEnv.VITE_CLOUD_MODEL || 'gemini-3.8-flash';
 
   if (!isConfigured) {
     runtime = {
@@ -71,58 +74,48 @@ export function getFirebaseRuntime(): FirebaseRuntime {
 
   const app = initializeApp(firebaseConfig);
 
-  // Silent Anonymous Auth to isolate grower/judge sessions securely
   let auth: Auth | null = null;
   try {
     auth = getAuth(app);
   } catch (err) {
-    console.warn('[HarvestSafe] Auth init warning:', err);
+    console.warn('[Haven] Auth init warning:', err);
   }
 
-  // App Check (required for #BuildHybridAI)
   let appCheck: AppCheck | null = null;
   try {
-    const debugMode = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG === 'true';
+    const debugMode = metaEnv.VITE_FIREBASE_APPCHECK_DEBUG === 'true';
     if (debugMode && typeof self !== 'undefined') {
-      // A pre-registered token (firebase appcheck:debugtokens:create) works with no console
-      // step; `true` makes the SDK print a fresh one that must be registered by hand.
-      const registeredToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
+      const registeredToken = metaEnv.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
       (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
         registeredToken || true;
     }
-    const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
+    const siteKey = metaEnv.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
     if (siteKey || debugMode) {
-      // In debug mode the provider is never called, so a placeholder key is fine there.
       appCheck = initializeAppCheck(app, {
         provider: new ReCaptchaEnterpriseProvider(siteKey || 'debug-placeholder-key'),
         isTokenAutoRefreshEnabled: true,
       });
     } else {
-      console.warn('[HarvestSafe] App Check skipped: no reCAPTCHA Enterprise site key in this build.');
+      console.warn('[Haven] App Check skipped: no reCAPTCHA Enterprise site key in this build.');
     }
   } catch (err) {
-    console.warn('[HarvestSafe] App Check init warning:', err);
+    console.warn('[Haven] App Check init warning:', err);
   }
 
-  // Firestore with offline IndexedDB persistence
   let db: Firestore | null = null;
   try {
     db = initializeFirestore(app, {
-      // Optional record fields (restrictedWarning, safeReentryIso…) are often undefined;
-      // without this every such write throws and the record never syncs.
       ignoreUndefinedProperties: true,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
     });
   } catch (err) {
-    console.warn('[HarvestSafe] Firestore offline persistence init warning:', err);
+    console.warn('[Haven] Firestore offline persistence init warning:', err);
   }
 
-  // Firebase AI Logic (Gemini Developer API backend)
   const ai = getAI(app, { backend: new GoogleAIBackend() });
 
-  // Firebase Remote Config
   let remoteConfig: RemoteConfig | null = null;
   try {
     remoteConfig = getRemoteConfig(app);
@@ -132,7 +125,7 @@ export function getFirebaseRuntime(): FirebaseRuntime {
       product_phi_table_json: JSON.stringify(DEFAULT_PRODUCTS),
     };
   } catch (err) {
-    console.warn('[HarvestSafe] Remote Config init warning:', err);
+    console.warn('[Haven] Remote Config init warning:', err);
   }
 
   runtime = {
@@ -149,9 +142,6 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   return runtime;
 }
 
-/**
- * Ensures an isolated Firebase Anonymous Auth UID exists (persisted across reloads/offline).
- */
 export async function ensureGrowerUid(): Promise<string | null> {
   const rt = getFirebaseRuntime();
   if (!rt.configured || !rt.auth) return null;
@@ -174,7 +164,7 @@ export async function ensureGrowerUid(): Promise<string | null> {
         const cred = await signInAnonymously(auth);
         resolve(cred.user.uid);
       } catch (err) {
-        console.warn('[HarvestSafe] Anonymous sign-in skipped:', err);
+        console.warn('[Haven] Anonymous sign-in skipped:', err);
         resolve(null);
       }
     });
@@ -183,10 +173,6 @@ export async function ensureGrowerUid(): Promise<string | null> {
   return authUidPromise;
 }
 
-/**
- * Fetch product PHI table & cloud model name from Firebase Remote Config
- * when online, falling back safely to the bundled DEFAULT_PRODUCTS table.
- */
 export async function syncRemoteConfigProducts(): Promise<{
   products: ProductEntry[];
   cloudModelName: string;
@@ -218,7 +204,7 @@ export async function syncRemoteConfigProducts(): Promise<{
       }
     }
   } catch (err) {
-    console.warn('[HarvestSafe] Remote Config fetch skipped (offline or unconfigured):', err);
+    console.warn('[Haven] Remote Config fetch skipped (offline or unconfigured):', err);
   }
 
   return {

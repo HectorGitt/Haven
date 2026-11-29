@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -14,21 +14,36 @@ import {
   CloudUpload,
   ChevronRight,
   Check,
+  Repeat,
+  Timer,
+  CloudRain,
+  LayoutGrid,
+  Map as MapIcon,
+  CalendarDays,
 } from 'lucide-react';
-import type { InferenceRoute, PlotSafetySummary, SprayRecord } from '../types';
-import { formatDisplayDate, summarizePlots } from '../engine/safetyMath';
+import type {
+  InferenceRoute,
+  PlotSafetySummary,
+  ProductEntry,
+  SprayRecord,
+} from '../types';
+import { formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safetyMath';
 import { answerHarvestQuestionHybrid } from '../services/hybridAi';
 import { cropGlyph } from '../data/crops';
 import { RouteBadge } from './RouteBadge';
+import { FarmYardGrid, HarvestCalendarView, formatReiCountdown } from './FarmYardView';
 
 interface Props {
   records: SprayRecord[];
+  products: ProductEntry[];
   reviewCount: number;
   onLog: () => void;
   onReview: () => void;
   onLoadDemoData: () => void;
   onDeleteRecord: (id: string) => Promise<void>;
 }
+
+type PlotViewMode = 'cards' | 'yard' | 'calendar';
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -47,18 +62,28 @@ function shortDate(iso: string): { day: string; month: string } {
 
 export function FarmHome({
   records,
+  products,
   reviewCount,
   onLog,
   onReview,
   onLoadDemoData,
   onDeleteRecord,
 }: Props) {
-  const plots = summarizePlots(records);
+  // Tick once every 30s so active Worker Keep-Out (REI) minute countdowns stay fresh
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const plots = summarizePlots(records, formatIsoDate(new Date()), products);
   const ready = plots.filter((p) => p.status === 'SAFE');
   const waiting = plots.filter((p) => p.status !== 'SAFE');
-  const alerts = plots.filter((p) => p.restrictedWarning);
+  const alerts = plots.filter((p) => p.restrictedWarning || p.repeatWarning);
+  const activeReiPlots = plots.filter((p) => !p.reentrySafe);
   const next = [...waiting].sort((a, b) => a.safeHarvestDate.localeCompare(b.safeHarvestDate))[0];
 
+  const [viewMode, setViewMode] = useState<PlotViewMode>('cards');
   const [showAll, setShowAll] = useState(false);
   const visibleRecords = showAll ? records : records.slice(0, 5);
 
@@ -89,7 +114,8 @@ export function FarmHome({
           </h1>
         ) : (
           <h1 className="hero-headline">
-            Nothing to pick yet. Next plot clears on <em>{formatDisplayDate(next!.safeHarvestDate)}</em>.
+            Nothing to pick yet. Next plot clears on{' '}
+            <em>{formatDisplayDate(next!.safeHarvestDate)}</em>.
           </h1>
         )}
 
@@ -105,7 +131,7 @@ export function FarmHome({
             </div>
             <div className="hero-stat">
               <strong>{alerts.length}</strong>
-              <span>Export alerts</span>
+              <span>Export / repeat alerts</span>
             </div>
           </div>
         )}
@@ -124,8 +150,33 @@ export function FarmHome({
         </div>
       </section>
 
+      {activeReiPlots.length > 0 && (
+        <div className="alert alert-info" role="status">
+          <Timer size={18} />
+          <div className="alert-body">
+            <span>
+              <strong>Worker Keep-Out (REI) active right now:</strong>{' '}
+              {activeReiPlots
+                .map(
+                  (p) =>
+                    `${p.plot} (${p.crop}: ${formatReiCountdown(p.reiMinutesRemaining)} after ${
+                      p.latestRecord.productName.split(' (')[0]
+                    })`
+                )
+                .join(' · ')}
+              . Keep unprotected workers out until the label re-entry time ends.
+            </span>
+          </div>
+        </div>
+      )}
+
       {reviewCount > 0 && (
-        <button type="button" className="banner" onClick={onReview} style={{ border: 0, textAlign: 'left' }}>
+        <button
+          type="button"
+          className="banner"
+          onClick={onReview}
+          style={{ border: 0, textAlign: 'left' }}
+        >
           <CloudUpload size={18} />
           <span>
             <strong>
@@ -139,15 +190,53 @@ export function FarmHome({
 
       {plots.length > 0 && (
         <>
-          <div className="section-title">
+          <div className="section-title plot-toolbar">
             <h2>Your plots</h2>
-            <span className="small muted">Sorted by longest wait</span>
+            <div className="segmented" role="tablist" aria-label="Plot view mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'cards'}
+                className={viewMode === 'cards' ? 'active' : ''}
+                onClick={() => setViewMode('cards')}
+              >
+                <LayoutGrid size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Cards
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'yard'}
+                className={viewMode === 'yard' ? 'active' : ''}
+                onClick={() => setViewMode('yard')}
+              >
+                <MapIcon size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Farm yard
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'calendar'}
+                className={viewMode === 'calendar' ? 'active' : ''}
+                onClick={() => setViewMode('calendar')}
+              >
+                <CalendarDays size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Calendar
+              </button>
+            </div>
           </div>
-          <div className="plot-grid">
-            {plots.map((p) => (
-              <PlotCard key={`${p.plot}-${p.crop}`} plot={p} />
-            ))}
-          </div>
+
+          {viewMode === 'cards' && (
+            <div className="plot-grid">
+              {plots.map((p) => (
+                <PlotCard key={`${p.plot}-${p.crop}`} plot={p} />
+              ))}
+            </div>
+          )}
+
+          {viewMode === 'yard' && <FarmYardGrid plots={plots} />}
+
+          {viewMode === 'calendar' && <HarvestCalendarView plots={plots} />}
 
           <AskDiary records={records} plots={plots} />
         </>
@@ -179,15 +268,33 @@ export function FarmHome({
                       {r.productName.split(' (')[0]} on {cropGlyph(r.crop)} {r.crop}
                     </span>
                     <span className="timeline-sub">
-                      {r.plot} · {r.activeIngredient} · safe from{' '}
-                      <strong>{formatDisplayDate(r.safeHarvestDate)}</strong>
+                      {r.plot}
+                      {r.plotAreaHa ? ` (${r.plotAreaHa} ha)` : ''} · {r.activeIngredient} · safe
+                      from <strong>{formatDisplayDate(r.safeHarvestDate)}</strong>
                     </span>
                     <div className="timeline-tags">
                       <span className="hash" title={`Record fingerprint: ${r.integrityHash}`}>
                         <Lock size={11} />
                         {r.integrityHash.slice(0, 10)}
                       </span>
-                      <span className={`badge ${r.syncStatus === 'synced' ? 'badge-safe' : 'badge-neutral'}`}>
+                      {r.sourceType === 'grower_bottle_label' && (
+                        <span className="badge badge-wait" title="Waiting days confirmed by grower from physical bottle">
+                          From your bottle label
+                        </span>
+                      )}
+                      {typeof r.rainMm3h === 'number' && r.rainMm3h >= 1 && (
+                        <span
+                          className="badge badge-cloud"
+                          title="Measured precipitation at field GPS pin on spray morning"
+                        >
+                          <CloudRain size={11} /> {r.rainMm3h} mm rain (08–11h)
+                        </span>
+                      )}
+                      <span
+                        className={`badge ${
+                          r.syncStatus === 'synced' ? 'badge-safe' : 'badge-neutral'
+                        }`}
+                      >
                         {r.syncStatus === 'synced' ? <Cloud size={12} /> : <CloudOff size={12} />}
                         {r.syncStatus === 'synced'
                           ? 'Backed up'
@@ -272,7 +379,7 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
           <h3 className="plot-name">{plot.plot}</h3>
           <span className="plot-crop">
             <span aria-hidden="true">{cropGlyph(plot.crop)}</span>
-            {plot.crop}
+            {plot.crop} · {plot.plotAreaHa.toFixed(1)} ha
           </span>
         </div>
       </div>
@@ -307,7 +414,14 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
           {formatDisplayDate(plot.latestRecord.sprayDate)}
         </span>
         <span>
-          Label wait {plot.latestRecord.phiDays} days · re-entry {plot.latestRecord.reiHours} h
+          Label wait {plot.latestRecord.phiDays} days · re-entry{' '}
+          {plot.reentrySafe ? (
+            `${plot.latestRecord.reiHours} h (clear)`
+          ) : (
+            <strong className="text-cloud">
+              Keep out ({formatReiCountdown(plot.reiMinutesRemaining)})
+            </strong>
+          )}
           {plot.recordCount > 1 ? ` · ${plot.recordCount} sprays` : ''}
         </span>
       </div>
@@ -320,7 +434,16 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
           {plot.usEpaEligible ? 'US OK' : 'US hold'}
         </span>
         {plot.omriOrganicEligible && <span className="badge badge-organic">Organic OK</span>}
+        {plot.repeatWarning && (
+          <span className="badge badge-wait" title={plot.repeatWarning.detail}>
+            <Repeat size={11} /> {plot.repeatWarning.label}
+          </span>
+        )}
       </div>
+
+      {plot.repeatWarning && (
+        <p className="plot-stack-note">{plot.repeatWarning.detail}</p>
+      )}
 
       {plot.restrictedWarning && (
         <p className="plot-warning" title={plot.restrictedWarning}>

@@ -14,6 +14,10 @@ export interface LabelReading {
   brandName: string;
   activeIngredient: string;
   registrationNumber: string;
+  /** Days-to-harvest (PHI) printed on the physical bottle label, or null when not visible. */
+  printedPhiDays?: number | null;
+  /** Restricted-entry interval (hours) printed on the physical bottle label, or null when not visible. */
+  printedReiHours?: number | null;
 }
 
 export type LabelMatch =

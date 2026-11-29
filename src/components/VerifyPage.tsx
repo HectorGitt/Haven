@@ -17,11 +17,6 @@ interface Props {
   passportId: string;
 }
 
-/**
- * Public page a buyer lands on after scanning a crate QR. Read-only, no sign-in.
- * The verdict is recomputed for today from the stored safe date, so an old label
- * never shows a stale "wait" or a premature "ready".
- */
 export function VerifyPage({ passportId }: Props) {
   const [result, setResult] = useState<FetchPassportResult | null>(null);
 
@@ -101,16 +96,19 @@ function renderBody(result: FetchPassportResult | null, passportId: string) {
   const today = formatIsoDate(new Date());
   const daysLeft = Math.max(0, diffDaysIso(today, p.safeHarvestDate));
   const ready = daysLeft === 0;
-  // The label wait can be over while the lot is still barred from some export markets. A
-  // buyer scanning a crate must not see a plain green "safe" above a red export alert.
-  const exportHeld = Boolean(p.restrictedWarning) || !p.euExportEligible || !p.usEpaEligible;
-  const tone = ready && !exportHeld ? 'safe' : 'wait';
-  const heldMarkets = [!p.euExportEligible && 'EU', !p.usEpaEligible && 'US'].filter(Boolean).join(' and ');
+  const hasExportHold = Boolean(p.restrictedWarning) || !p.euExportEligible || !p.usEpaEligible;
+  const tone = !ready ? 'wait' : hasExportHold ? 'wait' : 'safe';
 
   return (
     <>
       <section className={`verify-verdict ${tone}`}>
-        {!ready ? <Clock size={30} /> : exportHeld ? <ShieldAlert size={30} /> : <CheckCircle2 size={30} />}
+        {ready && !hasExportHold ? (
+          <CheckCircle2 size={30} />
+        ) : ready && hasExportHold ? (
+          <ShieldAlert size={30} />
+        ) : (
+          <Clock size={30} />
+        )}
         <div>
           <span className="eyebrow">
             {cropGlyph(p.crop)} {p.crop} · {p.plot}
@@ -118,15 +116,15 @@ function renderBody(result: FetchPassportResult | null, passportId: string) {
           <h1>
             {!ready
               ? 'Not safe to harvest yet'
-              : exportHeld
-                ? 'Label wait over · export restricted'
+              : hasExportHold
+                ? 'Local wait ended · check export rules'
                 : 'Safe to harvest'}
           </h1>
           <p>
             {!ready
               ? `Wait ${daysLeft} more day${daysLeft === 1 ? '' : 's'}, until ${formatDisplayDate(p.safeHarvestDate)}.`
-              : exportHeld
-                ? `The label waiting period ended on ${formatDisplayDate(p.safeHarvestDate)}, but this lot can't go to ${heldMarkets || 'every export market'}. Check the alert below.`
+              : hasExportHold
+                ? `The label waiting period ended on ${formatDisplayDate(p.safeHarvestDate)}, but destination export restrictions apply below.`
                 : `The label waiting period ended on ${formatDisplayDate(p.safeHarvestDate)}.`}
           </p>
         </div>
@@ -199,7 +197,10 @@ function renderBody(result: FetchPassportResult | null, passportId: string) {
         )}
 
         <p className="verify-foot">
-          <span className="hash" title="SHA-256 over the fingerprints of every spray record for this plot">
+          <span
+            className="hash"
+            title="SHA-256 over the fingerprints of every spray record for this plot"
+          >
             <Lock size={11} /> {p.integrityHash.slice(0, 16)}…
           </span>
           <span className="small muted">

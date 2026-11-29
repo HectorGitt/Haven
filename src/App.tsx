@@ -11,8 +11,6 @@ import {
   Globe,
   CheckCircle2,
   X,
-  Sun,
-  Moon,
   type LucideIcon,
 } from 'lucide-react';
 import { DEFAULT_PRODUCTS } from './data/products';
@@ -39,7 +37,6 @@ import {
   buildSampleDemoRecords,
   fetchAllRecords,
   loadEscalationQueue,
-  loadLocalRecords,
   persistSprayRecord,
   removeSprayRecord,
   saveEscalationQueue,
@@ -59,10 +56,8 @@ import { CoopHub } from './components/CoopHub';
 import { UnderTheHood } from './components/UnderTheHood';
 import { ReviewQueue } from './components/ReviewQueue';
 import { BrandMark } from './components/BrandMark';
-import { FieldCover } from './components/FieldCover';
 
 type Tab = 'farm' | 'log' | 'coop' | 'passport' | 'lab';
-const COVER_ENTERED_KEY = 'haven_cover_entered_v1';
 
 const NAV: { id: Tab; label: string; short: string; icon: LucideIcon; title: string }[] = [
   { id: 'farm', label: 'My farm', short: 'Farm', icon: Home, title: 'My farm' },
@@ -74,41 +69,6 @@ const NAV: { id: Tab; label: string; short: string; icon: LucideIcon; title: str
 
 export function App() {
   const [activeTab, setActiveTab] = useState<Tab>('farm');
-  const manualCoverRef = useRef(false);
-  const [coverEnteredBefore, setCoverEnteredBefore] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(COVER_ENTERED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [showCover, setShowCover] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('cover') === '1') return true;
-      const local = loadLocalRecords();
-      if (local.some((r) => !r.id.startsWith('demo-'))) return false;
-      return localStorage.getItem(COVER_ENTERED_KEY) !== '1';
-    } catch {
-      return true;
-    }
-  });
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      return localStorage.getItem('haven_theme') === 'dark' ? 'dark' : 'light';
-    } catch {
-      return 'light';
-    }
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    try {
-      localStorage.setItem('haven_theme', theme);
-    } catch {
-      // Ignore
-    }
-  }, [theme]);
   const [regionId, setRegionId] = useState<RegionId>('global_gap');
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -120,7 +80,7 @@ export function App() {
   const [productSource, setProductSource] = useState<'remote_config' | 'bundled_default'>(
     'bundled_default'
   );
-  const [records, setRecords] = useState<SprayRecord[]>(() => loadLocalRecords());
+  const [records, setRecords] = useState<SprayRecord[]>([]);
   const [escalationQueue, setEscalationQueue] = useState<QueuedEscalationItem[]>(() =>
     loadEscalationQueue()
   );
@@ -312,10 +272,7 @@ export function App() {
   useEffect(() => {
     void detectChromeNano().then(setNanoCap);
     void fetchShelfProducts().then(setShelfRecords);
-    void fetchAllRecords().then((fetched) => {
-      if (!manualCoverRef.current && fetched.some((r) => !r.id.startsWith('demo-'))) {
-        setShowCover(false);
-      }
+    void fetchAllRecords().then((fetched) =>
       setRecords((prev) => {
         if (prev.length === 0) return fetched;
         const byId = new Map(fetched.map((r) => [r.id, r]));
@@ -323,8 +280,8 @@ export function App() {
         const merged = [...byId.values()].sort((a, b) => b.sprayDate.localeCompare(a.sprayDate));
         saveLocalRecords(merged);
         return merged;
-      });
-    });
+      })
+    );
     void syncRemoteConfigProducts().then((res) => {
       // Preserve bundled citations/chemicalGroups when Remote Config supplies older rows
       const byDefault = new Map(DEFAULT_PRODUCTS.map((d) => [d.id, d]));
@@ -414,80 +371,16 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function markCoverEntered() {
-    try {
-      localStorage.setItem(COVER_ENTERED_KEY, '1');
-    } catch {
-      // Ignore
-    }
-    setCoverEnteredBefore(true);
-    setShowCover(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  function handleOpenDemoFromCover() {
-    handleLoadDemoData();
-    setActiveTab('farm');
-    markCoverEntered();
-  }
-
-  function handleOpenBlankFromCover() {
-    if (records.length > 0 && records.every((r) => r.id.startsWith('demo-'))) {
-      saveLocalRecords([]);
-      setRecords([]);
-    }
-    setActiveTab('farm');
-    markCoverEntered();
-  }
-
-  function handleJumpFromCover(tab: 'log' | 'coop' | 'lab') {
-    setActiveTab(tab);
-    markCoverEntered();
-  }
-
-  function handleReopenCover() {
-    manualCoverRef.current = true;
-    setShowCover(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  if (showCover) {
-    return (
-      <FieldCover
-        products={products}
-        canReturnToLedger={records.length > 0 || coverEnteredBefore}
-        isOnline={isOnline}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        engineLabel={engine.long}
-        engineKind={engine.kind}
-        canDownloadNano={canDownloadNano}
-        downloadingNano={downloadingNano}
-        nanoProgress={nanoProgress}
-        onDownloadNano={() => void handleDownloadNano()}
-        onOpenDemoFarm={handleOpenDemoFromCover}
-        onOpenBlankLedger={handleOpenBlankFromCover}
-        onReturnToLedger={markCoverEntered}
-        onJumpToTab={handleJumpFromCover}
-      />
-    );
-  }
-
   return (
     <div className="app">
       <aside className="sidebar no-print">
-        <button
-          type="button"
-          className="brand brand-trigger"
-          onClick={handleReopenCover}
-          title="Open Haven field cover"
-        >
+        <div className="brand">
           <BrandMark />
           <div>
             <div className="brand-name">Haven</div>
             <div className="brand-sub">Spray diary &amp; harvest safety</div>
           </div>
-        </button>
+        </div>
 
         <nav className="nav" aria-label="Main">
           {NAV.slice(0, 4).map((n) => {
@@ -528,15 +421,10 @@ export function App() {
 
       <div className="main">
         <header className="topbar no-print">
-          <button
-            type="button"
-            className="topbar-brand topbar-brand-btn"
-            onClick={handleReopenCover}
-            title="Open Haven field cover"
-          >
+          <div className="topbar-brand">
             <BrandMark />
             <span className="brand-name">Haven</span>
-          </button>
+          </div>
           <span className="topbar-title">{current.title}</span>
 
           <div className="topbar-chips">
@@ -593,15 +481,6 @@ export function App() {
                 <span className="chip-label-short">{engine.short}</span>
               </button>
             )}
-            <button
-              type="button"
-              className="status-chip"
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-              title={theme === 'light' ? 'Switch to dark slate theme' : 'Switch to archival paper theme'}
-              aria-label="Toggle color theme"
-            >
-              {theme === 'light' ? <Moon size={13} /> : <Sun size={13} />}
-            </button>
           </div>
         </header>
 

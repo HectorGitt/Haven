@@ -1,3 +1,4 @@
+import { Cpu, Cloud, ShieldCheck } from 'lucide-react';
 import type { InferenceRoute } from '../types';
 
 interface Props {
@@ -8,41 +9,46 @@ interface Props {
 
 const CONFIG: Record<
   InferenceRoute,
-  { full: string; compact: string; className: string; tip: string }
+  { full: string; compact: string; className: string; icon: typeof Cpu; tip: string }
 > = {
   ON_DEVICE_FIREBASE: {
-    full: 'ON-DEVICE · GEMINI NANO',
-    compact: 'ON-DEVICE',
+    full: 'On-device · Gemini Nano via Firebase AI Logic',
+    compact: 'On-device',
     className: 'route-nano',
-    tip: 'Ran locally on this device via Firebase AI Logic (PREFER_ON_DEVICE). Zero network bytes.',
+    icon: Cpu,
+    tip: 'Ran on this device with Gemini Nano (Firebase AI Logic, PREFER_ON_DEVICE). Nothing left the phone.',
   },
   ON_DEVICE_CHROME_API: {
-    full: 'ON-DEVICE · CHROME NANO',
-    compact: 'ON-DEVICE',
+    full: 'On-device · Gemini Nano (Chrome)',
+    compact: 'On-device',
     className: 'route-nano',
-    tip: "Ran locally via Chrome's built-in Prompt API. Zero network bytes.",
+    icon: Cpu,
+    tip: "Ran on this device through Chrome's built-in Prompt API. Nothing left the device.",
   },
   CLOUD_FIREBASE: {
-    full: 'CLOUD · GEMINI',
-    compact: 'CLOUD',
+    full: 'Cloud · Gemini via Firebase AI Logic',
+    compact: 'Cloud',
     className: 'route-cloud',
-    tip: 'Escalated to Cloud Gemini through Firebase AI Logic.',
+    icon: Cloud,
+    tip: 'Sent to Cloud Gemini through Firebase AI Logic for a harder note or a longer task.',
   },
   DETERMINISTIC_FALLBACK: {
-    full: 'LOCAL RULES',
-    compact: 'RULES',
+    full: 'Offline rules engine',
+    compact: 'Offline rules',
     className: 'route-fallback',
-    tip: 'Parsed offline with deterministic matching rules.',
+    icon: ShieldCheck,
+    tip: 'No AI model was available, so plain matching rules read the note.',
   },
 };
 
 export function RouteBadge({ route, latencyMs, compact = false }: Props) {
   const item = CONFIG[route];
+  const Icon = item.icon;
   return (
     <span className={`route-badge ${item.className}`} title={item.tip}>
-      <span className="route-dot" aria-hidden="true" />
+      <Icon size={13} />
       <span>{compact ? item.compact : item.full}</span>
-      {typeof latencyMs === 'number' && <span className="route-ms">{latencyMs}ms</span>}
+      {typeof latencyMs === 'number' && <span className="route-ms">{latencyMs} ms</span>}
     </span>
   );
 }

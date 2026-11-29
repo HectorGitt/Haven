@@ -1,20 +1,33 @@
 import { useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  ShieldAlert,
+  Repeat,
+  Timer,
+  CalendarDays,
+} from 'lucide-react';
 import type { PlotSafetySummary } from '../types';
 import { addDaysIso, formatDisplayDate, formatIsoDate } from '../engine/safetyMath';
-import { cropCode } from '../data/crops';
+import { cropGlyph } from '../data/crops';
 
 interface YardProps {
   plots: PlotSafetySummary[];
 }
 
 export function formatReiCountdown(minutes: number): string {
-  if (minutes <= 0) return 'Clear';
+  if (minutes <= 0) return 'Safe to enter';
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   if (h === 0) return `${m}m left`;
   return m > 0 ? `${h}h ${m}m left` : `${h}h left`;
 }
 
+/**
+ * Zero-tile, 100% offline visual Farm Yard layout.
+ * Renders proportional field blocks sized by hectare area, color-coded by
+ * harvest safety, with active Worker Keep-Out (REI) badges and click-to-inspect details.
+ */
 export function FarmYardGrid({ plots }: YardProps) {
   const [selectedKey, setSelectedKey] = useState<string | null>(
     plots[0] ? `${plots[0].plot}__${plots[0].crop}` : null
@@ -27,17 +40,17 @@ export function FarmYardGrid({ plots }: YardProps) {
     <section className="card">
       <div className="card-head">
         <div>
-          <h2 className="card-title">Field block diagram</h2>
+          <h2 className="card-title">Farm yard layout</h2>
           <p className="card-sub">
-            Proportional hectare blocks rendered offline with zero external map tiles. Select a
-            parcel to inspect active intervals.
+            Field blocks scaled by area. Works offline with zero map tiles—tap any block to inspect
+            its waiting period, worker re-entry clock, and market status.
           </p>
         </div>
         <div className="yard-legend">
-          <span className="legend-dot is-safe">Cleared</span>
-          <span className="legend-dot is-wait">PHI wait</span>
-          <span className="legend-dot is-restricted">MRL hold</span>
-          <span className="legend-dot is-rei">REI keep-out</span>
+          <span className="legend-dot is-safe">Ready</span>
+          <span className="legend-dot is-wait">Waiting</span>
+          <span className="legend-dot is-restricted">Export alert</span>
+          <span className="legend-dot is-rei">Keep out (REI)</span>
         </div>
       </div>
 
@@ -60,28 +73,38 @@ export function FarmYardGrid({ plots }: YardProps) {
             >
               <div className="yard-furrows" aria-hidden="true" />
               <div className="yard-tile-top">
-                <span className="spec-crop-code">{cropCode(p.crop)}</span>
+                <span className="yard-crop-icon" aria-hidden="true">
+                  {cropGlyph(p.crop)}
+                </span>
                 <span className="yard-area">{p.plotAreaHa.toFixed(1)} ha</span>
               </div>
               <div className="yard-tile-mid">
                 <strong>{p.plot}</strong>
                 <span>{p.crop}</span>
               </div>
-              <div className="yard-tile-foot mono">
+              <div className="yard-tile-foot">
                 {p.status === 'SAFE' ? (
-                  <span className="yard-pill safe">CLEAR</span>
+                  <span className="yard-pill safe">
+                    <CheckCircle2 size={12} /> Ready
+                  </span>
                 ) : p.status === 'RESTRICTED' ? (
-                  <span className="yard-pill restricted">{p.daysRemaining}d · HOLD</span>
+                  <span className="yard-pill restricted">
+                    <ShieldAlert size={12} /> {p.daysRemaining}d · Alert
+                  </span>
                 ) : (
-                  <span className="yard-pill wait">{p.daysRemaining}d WAIT</span>
+                  <span className="yard-pill wait">
+                    <Clock size={12} /> {p.daysRemaining}d left
+                  </span>
                 )}
                 {!p.reentrySafe && (
-                  <span className="yard-pill rei">
-                    REI {formatReiCountdown(p.reiMinutesRemaining)}
+                  <span className="yard-pill rei" title="Worker Restricted-Entry Interval active">
+                    <Timer size={12} /> Keep out {formatReiCountdown(p.reiMinutesRemaining)}
                   </span>
                 )}
                 {p.repeatWarning && (
-                  <span className="yard-pill stack">{p.repeatWarning.count14d}× STACK</span>
+                  <span className="yard-pill stack" title={p.repeatWarning.detail}>
+                    <Repeat size={11} /> {p.repeatWarning.count14d}×
+                  </span>
                 )}
               </div>
             </button>
@@ -94,32 +117,43 @@ export function FarmYardGrid({ plots }: YardProps) {
           <div className="yard-inspector-head">
             <div>
               <strong>
-                {selected.plot} · {selected.crop} ({selected.plotAreaHa.toFixed(1)} ha)
+                {cropGlyph(selected.crop)} {selected.plot} · {selected.crop} (
+                {selected.plotAreaHa.toFixed(1)} ha)
               </strong>
               <span className="small muted" style={{ display: 'block', marginTop: 2 }}>
-                Last input: {selected.latestRecord.productName.split(' (')[0]} on{' '}
-                {formatDisplayDate(selected.latestRecord.sprayDate)} · Safe harvest:{' '}
-                <b className="mono">{formatDisplayDate(selected.safeHarvestDate)}</b>
+                Last spray: {selected.latestRecord.productName.split(' (')[0]} on{' '}
+                {formatDisplayDate(selected.latestRecord.sprayDate)} · Safe from{' '}
+                <b>{formatDisplayDate(selected.safeHarvestDate)}</b>
               </span>
             </div>
-            <div className="spec-markets mono">
-              <span className={selected.euExportEligible ? 'mk-ok' : 'mk-hold'}>
-                EU {selected.euExportEligible ? 'OK' : 'HOLD'}
+            <div className="plot-markets">
+              <span
+                className={`badge ${
+                  selected.euExportEligible ? 'badge-safe' : 'badge-restricted'
+                }`}
+              >
+                {selected.euExportEligible ? 'EU export OK' : 'EU export hold'}
               </span>
-              <span className="mk-sep">/</span>
-              <span className={selected.usEpaEligible ? 'mk-ok' : 'mk-hold'}>
-                US {selected.usEpaEligible ? 'OK' : 'HOLD'}
+              <span
+                className={`badge ${
+                  selected.usEpaEligible ? 'badge-safe' : 'badge-restricted'
+                }`}
+              >
+                {selected.usEpaEligible ? 'US OK' : 'US hold'}
               </span>
             </div>
           </div>
           {!selected.reentrySafe && (
             <p className="small text-cloud" style={{ marginTop: 8 }}>
+              <Timer size={13} style={{ verticalAlign: '-2px' }} />{' '}
               <strong>Worker Keep-Out active:</strong> {selected.latestRecord.reiHours}h label
-              re-entry window ({formatReiCountdown(selected.reiMinutesRemaining)}).
+              re-entry window ({formatReiCountdown(selected.reiMinutesRemaining)}). Do not send
+              unprotected workers into this block yet.
             </p>
           )}
           {selected.repeatWarning && (
             <p className="small text-wait" style={{ marginTop: 8 }}>
+              <Repeat size={13} style={{ verticalAlign: '-2px' }} />{' '}
               <strong>{selected.repeatWarning.label}:</strong> {selected.repeatWarning.detail}
             </p>
           )}
@@ -129,6 +163,9 @@ export function FarmYardGrid({ plots }: YardProps) {
   );
 }
 
+/**
+ * 21-day offline Harvest Unlock Calendar showing which day each waiting plot becomes safe.
+ */
 export function HarvestCalendarView({ plots }: YardProps) {
   const todayIso = formatIsoDate(new Date());
   const readyNow = plots.filter((p) => p.daysRemaining === 0);
@@ -155,21 +192,22 @@ export function HarvestCalendarView({ plots }: YardProps) {
     <section className="card">
       <div className="card-head">
         <div>
-          <h2 className="card-title">21-day clearance schedule</h2>
+          <h2 className="card-title">
+            <CalendarDays size={18} /> 21-day harvest calendar
+          </h2>
           <p className="card-sub">
-            Calendar view of upcoming Pre-Harvest Interval (PHI) release dates across active blocks.
+            Plan picking crews and truck bookings around the exact day each block clears its label
+            waiting period.
           </p>
         </div>
       </div>
 
       {readyNow.length > 0 && (
         <div className="cal-ready-strip">
-          <span className="eyebrow" style={{ color: 'var(--safe)' }}>
-            CLEARED TODAY:
-          </span>
+          <strong>Ready to pick today:</strong>
           {readyNow.map((p) => (
-            <span key={`${p.plot}-${p.crop}`} className="mono small">
-              <strong>{p.plot}</strong> ({p.crop})
+            <span key={`${p.plot}-${p.crop}`} className="badge badge-safe">
+              {cropGlyph(p.crop)} {p.plot} ({p.crop})
             </span>
           ))}
         </div>
@@ -185,7 +223,7 @@ export function HarvestCalendarView({ plots }: YardProps) {
           >
             <div className="cal-cell-head">
               <span className="cal-weekday">{day.isToday ? 'Today' : day.weekday}</span>
-              <strong className="cal-day mono">
+              <strong className="cal-day">
                 {day.dayNum} <small>{day.month}</small>
               </strong>
             </div>
@@ -197,7 +235,7 @@ export function HarvestCalendarView({ plots }: YardProps) {
                     className={`cal-event ${u.restrictedWarning ? 'is-alert' : 'is-safe'}`}
                     title={`${u.plot} (${u.crop}) clears PHI on ${formatDisplayDate(day.iso)}`}
                   >
-                    {u.plot} · {cropCode(u.crop)}
+                    {cropGlyph(u.crop)} {u.plot}
                   </span>
                 ))}
               </div>
@@ -209,13 +247,13 @@ export function HarvestCalendarView({ plots }: YardProps) {
       </div>
 
       {beyond21.length > 0 && (
-        <p className="small muted mono" style={{ marginTop: 12 }}>
-          Beyond 21d:{' '}
+        <p className="small muted" style={{ marginTop: 12 }}>
+          Clears after 21 days:{' '}
           {beyond21
             .map(
-              (p) => `${p.plot} (${p.crop} · ${formatDisplayDate(p.safeHarvestDate)})`
+              (p) => `${p.plot} (${p.crop} · safe ${formatDisplayDate(p.safeHarvestDate)})`
             )
-            .join('  /  ')}
+            .join(' · ')}
         </p>
       )}
     </section>

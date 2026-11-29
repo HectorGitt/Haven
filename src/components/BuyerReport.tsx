@@ -12,6 +12,7 @@ import {
   sha256Hex,
   type PublishedLot,
 } from '../services/passport';
+import { cropGlyph } from '../data/crops';
 import { RouteBadge } from './RouteBadge';
 import { QrStamp } from './QrStamp';
 
@@ -244,7 +245,9 @@ export function BuyerReport({ records, region, isOnline }: Props) {
                     <tr key={`${s.plot}-${s.crop}`}>
                       <td>
                         <strong>{s.plot}</strong>
-                        <span className="sub">{s.crop}</span>
+                        <span className="sub">
+                          {cropGlyph(s.crop)} {s.crop}
+                        </span>
                       </td>
                       <td>
                         {s.latestRecord.productName.split(' (')[0]}
@@ -289,7 +292,9 @@ export function BuyerReport({ records, region, isOnline }: Props) {
                       <QrStamp value={lot.url} size={96} />
                       <div className="lot-label-text">
                         <code>{lot.lotCode}</code>
-                        <strong>{s.plot}</strong>
+                        <strong>
+                          {cropGlyph(s.crop)} {s.plot}
+                        </strong>
                         <span className="muted">Safe from {formatDisplayDate(s.safeHarvestDate)}</span>
                         <a href={lot.url} target="_blank" rel="noreferrer" className="no-print">
                           Open check page

@@ -1,14 +1,10 @@
 export function BrandMark() {
   return (
     <span className="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none">
-        <path
-          d="M12 20V10M12 14C12 10.2 14.8 7.5 19 7.2C18.8 11.4 16 14 12 14ZM12 16C12 12.8 9.6 10.5 6 10.2C6.2 13.8 8.6 16 12 16Z"
-          stroke="#FCFBF8"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+      <svg viewBox="0 0 512 512">
+        <path d="M256 420V236" stroke="#f6f8f5" strokeWidth="34" strokeLinecap="round" />
+        <path d="M256 262c0-78 52-130 140-134 0 88-52 134-140 134z" fill="#9fe3b6" />
+        <path d="M256 300c0-66-44-110-118-114 0 74 44 114 118 114z" fill="#d6f5df" />
       </svg>
     </span>
   );

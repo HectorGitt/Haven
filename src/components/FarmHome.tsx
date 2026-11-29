@@ -1,5 +1,26 @@
 import { useEffect, useState } from 'react';
-import { Trash2, ChevronRight } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  ShieldAlert,
+  PenLine,
+  Sprout,
+  Send,
+  MessageCircle,
+  Trash2,
+  Cloud,
+  CloudOff,
+  Lock,
+  CloudUpload,
+  ChevronRight,
+  Check,
+  Repeat,
+  Timer,
+  CloudRain,
+  LayoutGrid,
+  Map as MapIcon,
+  CalendarDays,
+} from 'lucide-react';
 import type {
   InferenceRoute,
   PlotSafetySummary,
@@ -8,7 +29,7 @@ import type {
 } from '../types';
 import { formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safetyMath';
 import { answerHarvestQuestionHybrid } from '../services/hybridAi';
-import { cropCode } from '../data/crops';
+import { cropGlyph } from '../data/crops';
 import { RouteBadge } from './RouteBadge';
 import { FarmYardGrid, HarvestCalendarView, formatReiCountdown } from './FarmYardView';
 
@@ -24,15 +45,19 @@ interface Props {
 
 type PlotViewMode = 'cards' | 'yard' | 'calendar';
 
-function formatLedgerToday(): string {
-  return new Date()
-    .toLocaleDateString('en-GB', {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    })
-    .toUpperCase();
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function shortDate(iso: string): { day: string; month: string } {
+  const d = new Date(`${iso}T00:00:00`);
+  return {
+    day: String(d.getDate()),
+    month: d.toLocaleDateString('en-GB', { month: 'short' }),
+  };
 }
 
 export function FarmHome({
@@ -44,6 +69,7 @@ export function FarmHome({
   onLoadDemoData,
   onDeleteRecord,
 }: Props) {
+  // Tick once every 30s so active Worker Keep-Out (REI) minute countdowns stay fresh
   const [, setTick] = useState(0);
   useEffect(() => {
     const id = window.setInterval(() => setTick((n) => n + 1), 30_000);
@@ -59,97 +85,113 @@ export function FarmHome({
 
   const [viewMode, setViewMode] = useState<PlotViewMode>('cards');
   const [showAll, setShowAll] = useState(false);
-  const visibleRecords = showAll ? records : records.slice(0, 6);
+  const visibleRecords = showAll ? records : records.slice(0, 5);
 
   return (
     <>
-      <section className="masthead">
-        <div className="masthead-main">
-          <p className="masthead-dateline">{formatLedgerToday()} · FIELD HARVEST LEDGER</p>
-          {plots.length === 0 ? (
-            <>
-              <h1 className="masthead-headline">
-                Pre-harvest interval &amp; residue ledger.
-              </h1>
-              <p className="masthead-sub">
-                Record field applications in plain words—online or offline. Every safe-harvest date
-                is computed deterministically from registered product labels.
-              </p>
-            </>
-          ) : ready.length === plots.length ? (
-            <h1 className="masthead-headline">
-              All {plots.length} {plots.length === 1 ? 'block is' : 'blocks are'} cleared for harvest.
+      <section className="hero">
+        <p className="hero-greeting">{greeting()}</p>
+        {plots.length === 0 ? (
+          <>
+            <h1 className="hero-headline">
+              Know the exact day each plot is <em>safe to harvest</em>.
             </h1>
-          ) : ready.length > 0 ? (
-            <h1 className="masthead-headline">
-              {ready.length} of {plots.length} blocks cleared for harvest today.
-            </h1>
-          ) : (
-            <h1 className="masthead-headline">
-              No blocks cleared today. Earliest clearance: {formatDisplayDate(next!.safeHarvestDate)}.
-            </h1>
-          )}
-
-          <div className="masthead-actions">
-            <button type="button" className="btn btn-primary" onClick={onLog}>
-              + Log application
-            </button>
-            {records.length === 0 && (
-              <button type="button" className="btn btn-secondary" onClick={onLoadDemoData}>
-                Load 3 sample blocks
-              </button>
-            )}
-          </div>
-        </div>
+            <p className="hero-sub">
+              Log each spray in your own words, even with no signal. Haven reads the label waiting
+              period and counts the days down for you.
+            </p>
+          </>
+        ) : ready.length === plots.length ? (
+          <h1 className="hero-headline">
+            All {plots.length} plot{plots.length === 1 ? ' is' : 's are'} <em>safe to harvest</em>.
+          </h1>
+        ) : ready.length > 0 ? (
+          <h1 className="hero-headline">
+            <em>
+              {ready.length} of {plots.length} plots
+            </em>{' '}
+            {ready.length === 1 ? 'is' : 'are'} safe to harvest today.
+          </h1>
+        ) : (
+          <h1 className="hero-headline">
+            Nothing to pick yet. Next plot clears on{' '}
+            <em>{formatDisplayDate(next!.safeHarvestDate)}</em>.
+          </h1>
+        )}
 
         {plots.length > 0 && (
-          <dl className="masthead-kpis">
-            <div>
-              <dt>Cleared today</dt>
-              <dd className="text-safe">{ready.length}</dd>
+          <div className="hero-stats">
+            <div className="hero-stat">
+              <strong>{ready.length}</strong>
+              <span>Ready today</span>
             </div>
-            <div>
-              <dt>In waiting window</dt>
-              <dd className={waiting.length > 0 ? 'text-wait' : ''}>{waiting.length}</dd>
+            <div className="hero-stat">
+              <strong>{waiting.length}</strong>
+              <span>Still waiting</span>
             </div>
-            <div>
-              <dt>MRL / stack flags</dt>
-              <dd className={alerts.length > 0 ? 'text-alert' : ''}>{alerts.length}</dd>
+            <div className="hero-stat">
+              <strong>{alerts.length}</strong>
+              <span>Export / repeat alerts</span>
             </div>
-          </dl>
+          </div>
         )}
+
+        <div className="hero-actions">
+          <button type="button" className="btn btn-primary btn-lg" onClick={onLog}>
+            <PenLine size={18} />
+            Log a spray
+          </button>
+          {records.length === 0 && (
+            <button type="button" className="btn btn-secondary btn-lg" onClick={onLoadDemoData}>
+              <Sprout size={18} />
+              Try with sample plots
+            </button>
+          )}
+        </div>
       </section>
 
       {activeReiPlots.length > 0 && (
-        <div className="ledger-strip strip-rei" role="status">
-          <span className="strip-tag">REI KEEP-OUT</span>
-          <span>
-            Active worker re-entry restriction:{' '}
-            {activeReiPlots
-              .map(
-                (p) =>
-                  `${p.plot} (${p.crop} · ${formatReiCountdown(p.reiMinutesRemaining)})`
-              )
-              .join('  /  ')}
-          </span>
+        <div className="alert alert-info" role="status">
+          <Timer size={18} />
+          <div className="alert-body">
+            <span>
+              <strong>Worker Keep-Out (REI) active right now:</strong>{' '}
+              {activeReiPlots
+                .map(
+                  (p) =>
+                    `${p.plot} (${p.crop}: ${formatReiCountdown(p.reiMinutesRemaining)} after ${
+                      p.latestRecord.productName.split(' (')[0]
+                    })`
+                )
+                .join(' · ')}
+              . Keep unprotected workers out until the label re-entry time ends.
+            </span>
+          </div>
         </div>
       )}
 
       {reviewCount > 0 && (
-        <button type="button" className="ledger-strip strip-review" onClick={onReview}>
-          <span className="strip-tag">REVIEW QUEUE</span>
+        <button
+          type="button"
+          className="banner"
+          onClick={onReview}
+          style={{ border: 0, textAlign: 'left' }}
+        >
+          <CloudUpload size={18} />
           <span>
-            {reviewCount} cloud-split offline {reviewCount === 1 ? 'entry' : 'entries'} awaiting
-            grower confirmation
+            <strong>
+              {reviewCount} entr{reviewCount === 1 ? 'y' : 'ies'} from your offline notes
+            </strong>{' '}
+            {reviewCount === 1 ? 'is' : 'are'} ready to check and confirm.
           </span>
-          <ChevronRight size={16} />
+          <ChevronRight size={18} />
         </button>
       )}
 
       {plots.length > 0 && (
         <>
-          <div className="section-bar">
-            <span className="eyebrow">ACTIVE BLOCKS ({plots.length})</span>
+          <div className="section-title plot-toolbar">
+            <h2>Your plots</h2>
             <div className="segmented" role="tablist" aria-label="Plot view mode">
               <button
                 type="button"
@@ -158,7 +200,8 @@ export function FarmHome({
                 className={viewMode === 'cards' ? 'active' : ''}
                 onClick={() => setViewMode('cards')}
               >
-                Index cards
+                <LayoutGrid size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Cards
               </button>
               <button
                 type="button"
@@ -167,7 +210,8 @@ export function FarmHome({
                 className={viewMode === 'yard' ? 'active' : ''}
                 onClick={() => setViewMode('yard')}
               >
-                Field grid
+                <MapIcon size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Farm yard
               </button>
               <button
                 type="button"
@@ -176,15 +220,16 @@ export function FarmHome({
                 className={viewMode === 'calendar' ? 'active' : ''}
                 onClick={() => setViewMode('calendar')}
               >
-                21d schedule
+                <CalendarDays size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Calendar
               </button>
             </div>
           </div>
 
           {viewMode === 'cards' && (
-            <div className="spec-grid">
+            <div className="plot-grid">
               {plots.map((p) => (
-                <PlotSpecCard key={`${p.plot}-${p.crop}`} plot={p} />
+                <PlotCard key={`${p.plot}-${p.crop}`} plot={p} />
               ))}
             </div>
           )}
@@ -193,105 +238,97 @@ export function FarmHome({
 
           {viewMode === 'calendar' && <HarvestCalendarView plots={plots} />}
 
-          <DiaryQueryBar records={records} plots={plots} />
+          <AskDiary records={records} plots={plots} />
         </>
       )}
 
       {records.length > 0 && (
-        <section className="card ledger-table-card">
+        <section className="card">
           <div className="card-head">
             <div>
-              <h2 className="card-title">Signed application log</h2>
+              <h2 className="card-title">Spray log</h2>
               <p className="card-sub">
-                Chronological ledger sealed with SHA-256 record digests at confirmation time.
+                Every entry you confirm is sealed with a fingerprint, so a buyer can tell it was not
+                changed later.
               </p>
             </div>
-            <span className="mono small muted">{records.length} RECORDS</span>
+            <span className="badge badge-neutral">{records.length} entries</span>
           </div>
-
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Applied</th>
-                  <th>Block &amp; crop</th>
-                  <th>Product / active ingredient</th>
-                  <th>PHI / REI</th>
-                  <th>Safe harvest</th>
-                  <th>Digest &amp; sync</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRecords.map((r) => (
-                  <tr key={r.id}>
-                    <td className="mono">{formatDisplayDate(r.sprayDate)}</td>
-                    <td>
-                      <strong>{r.plot}</strong>
-                      <span className="sub">
-                        {r.crop}
-                        {r.plotAreaHa ? ` · ${r.plotAreaHa} ha` : ''}
+          <ul className="timeline">
+            {visibleRecords.map((r) => {
+              const d = shortDate(r.sprayDate);
+              return (
+                <li key={r.id} className="timeline-item">
+                  <div className="timeline-date">
+                    <strong>{d.day}</strong>
+                    <span>{d.month}</span>
+                  </div>
+                  <div className="timeline-main">
+                    <span className="timeline-title">
+                      {r.productName.split(' (')[0]} on {cropGlyph(r.crop)} {r.crop}
+                    </span>
+                    <span className="timeline-sub">
+                      {r.plot}
+                      {r.plotAreaHa ? ` (${r.plotAreaHa} ha)` : ''} · {r.activeIngredient} · safe
+                      from <strong>{formatDisplayDate(r.safeHarvestDate)}</strong>
+                    </span>
+                    <div className="timeline-tags">
+                      <span className="hash" title={`Record fingerprint: ${r.integrityHash}`}>
+                        <Lock size={11} />
+                        {r.integrityHash.slice(0, 10)}
                       </span>
-                    </td>
-                    <td>
-                      <strong>{r.productName.split(' (')[0]}</strong>
-                      <span className="sub">
-                        {r.activeIngredient}
-                        {r.sourceType === 'grower_bottle_label' ? ' · Grower bottle' : ''}
-                        {typeof r.rainMm3h === 'number' && r.rainMm3h >= 1
-                          ? ` · ${r.rainMm3h}mm rain (08–11h)`
-                          : ''}
-                      </span>
-                    </td>
-                    <td className="mono">
-                      {r.phiDays}d / {r.reiHours}h
-                    </td>
-                    <td className="mono">
-                      <strong>{formatDisplayDate(r.safeHarvestDate)}</strong>
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <code className="ledger-hash" title={r.integrityHash}>
-                          {r.integrityHash.slice(0, 13)}
-                        </code>
-                        <span className="small muted">
-                          {r.syncStatus === 'synced'
-                            ? 'Synced'
-                            : r.syncStatus === 'pending_sync'
-                              ? 'Queued offline'
-                              : 'Local device'}
+                      {r.sourceType === 'grower_bottle_label' && (
+                        <span className="badge badge-wait" title="Waiting days confirmed by grower from physical bottle">
+                          From your bottle label
                         </span>
-                      </div>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-danger-ghost btn-sm btn-icon"
-                        title="Delete entry"
-                        aria-label={`Delete ${r.productName} entry`}
-                        onClick={() => {
-                          if (window.confirm('Delete this spray entry? This cannot be undone.')) {
-                            void onDeleteRecord(r.id);
-                          }
-                        }}
+                      )}
+                      {typeof r.rainMm3h === 'number' && r.rainMm3h >= 1 && (
+                        <span
+                          className="badge badge-cloud"
+                          title="Measured precipitation at field GPS pin on spray morning"
+                        >
+                          <CloudRain size={11} /> {r.rainMm3h} mm rain (08–11h)
+                        </span>
+                      )}
+                      <span
+                        className={`badge ${
+                          r.syncStatus === 'synced' ? 'badge-safe' : 'badge-neutral'
+                        }`}
                       >
-                        <Trash2 size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {records.length > 6 && (
+                        {r.syncStatus === 'synced' ? <Cloud size={12} /> : <CloudOff size={12} />}
+                        {r.syncStatus === 'synced'
+                          ? 'Backed up'
+                          : r.syncStatus === 'pending_sync'
+                            ? 'Waiting for signal'
+                            : 'On this device'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost btn-sm btn-icon"
+                    title="Delete this entry"
+                    aria-label={`Delete ${r.productName} entry`}
+                    onClick={() => {
+                      if (window.confirm('Delete this spray entry? This cannot be undone.')) {
+                        void onDeleteRecord(r.id);
+                      }
+                    }}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {records.length > 5 && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              style={{ marginTop: 10 }}
+              style={{ marginTop: 8 }}
               onClick={() => setShowAll((v) => !v)}
             >
-              {showAll ? 'Show fewer rows' : `Show all ${records.length} rows`}
+              {showAll ? 'Show fewer' : `Show all ${records.length} entries`}
             </button>
           )}
         </section>
@@ -300,127 +337,124 @@ export function FarmHome({
   );
 }
 
-/**
- * Disciplined Field Index Spec Card:
- * Authoritative tabular numeral, crisp 3px linear day bar, hairline key-value table,
- * and unclipped compliance footnotes — zero circular gauges, nested tinted banners, or emojis.
- */
-function PlotSpecCard({ plot }: { plot: PlotSafetySummary }) {
+function PlotCard({ plot }: { plot: PlotSafetySummary }) {
   const status = plot.status.toLowerCase() as 'safe' | 'wait' | 'restricted';
-  const totalDays = Math.max(plot.latestRecord.phiDays, plot.daysRemaining, 1);
-  const pct =
-    plot.status === 'SAFE'
-      ? 100
-      : Math.max(6, Math.round(((totalDays - plot.daysRemaining) / totalDays) * 100));
+  const total = Math.max(plot.latestRecord.phiDays, plot.daysRemaining, 1);
+  const progress = plot.status === 'SAFE' ? 1 : (total - plot.daysRemaining) / total;
+  const r = 30;
+  const c = 2 * Math.PI * r;
 
   return (
-    <article className={`spec-card is-${status}`}>
-      <header className="spec-head">
-        <div className="spec-id">
-          <div className="spec-code-row">
-            <span className="spec-crop-code">{cropCode(plot.crop)}</span>
-            <span className="spec-meta-inline">
-              {plot.crop} · {plot.plotAreaHa.toFixed(1)} ha
-            </span>
+    <article className={`plot-card is-${status}`}>
+      <div className="plot-top">
+        <div className="plot-ring" aria-hidden="true">
+          <svg viewBox="0 0 72 72">
+            <circle className="plot-ring-track" cx="36" cy="36" r={r} fill="none" strokeWidth="7" />
+            <circle
+              className="plot-ring-fill"
+              cx="36"
+              cy="36"
+              r={r}
+              fill="none"
+              strokeWidth="7"
+              strokeLinecap="round"
+              strokeDasharray={c}
+              strokeDashoffset={c * (1 - progress)}
+            />
+          </svg>
+          <div className="plot-ring-label">
+            {plot.status === 'SAFE' ? (
+              <div>
+                <Check size={30} strokeWidth={3} />
+              </div>
+            ) : (
+              <div>
+                <strong>{plot.daysRemaining}</strong>
+                <span>{plot.daysRemaining === 1 ? 'day' : 'days'}</span>
+              </div>
+            )}
           </div>
-          <h3 className="spec-plot-name">{plot.plot}</h3>
         </div>
-
-        <div className="spec-readout">
-          {plot.status === 'SAFE' ? (
-            <>
-              <strong className="spec-num is-safe">CLEAR</strong>
-              <span className="spec-unit">HARVEST OK</span>
-            </>
-          ) : (
-            <>
-              <strong className={`spec-num is-${status}`}>{plot.daysRemaining}d</strong>
-              <span className="spec-unit">
-                {plot.status === 'RESTRICTED' ? 'MRL HOLD' : 'WAIT LEFT'}
-              </span>
-            </>
-          )}
+        <div className="plot-title">
+          <h3 className="plot-name">{plot.plot}</h3>
+          <span className="plot-crop">
+            <span aria-hidden="true">{cropGlyph(plot.crop)}</span>
+            {plot.crop} · {plot.plotAreaHa.toFixed(1)} ha
+          </span>
         </div>
-      </header>
-
-      <div className="spec-bar" aria-hidden="true">
-        <div className="spec-bar-fill" style={{ width: `${pct}%` }} />
       </div>
 
-      <dl className="spec-dl">
+      <div className="plot-verdict">
+        {plot.status === 'SAFE' ? (
+          <CheckCircle2 size={20} />
+        ) : plot.status === 'RESTRICTED' ? (
+          <ShieldAlert size={20} />
+        ) : (
+          <Clock size={20} />
+        )}
         <div>
-          <dt>Safe date</dt>
-          <dd className="mono">{formatDisplayDate(plot.safeHarvestDate)}</dd>
+          <strong>
+            {plot.status === 'SAFE'
+              ? 'Safe to harvest'
+              : plot.status === 'RESTRICTED'
+                ? 'Do not harvest · export alert'
+                : 'Do not harvest yet'}
+          </strong>
+          <span>
+            {plot.status === 'SAFE'
+              ? `Waiting period ended ${formatDisplayDate(plot.safeHarvestDate)}`
+              : `Safe from ${formatDisplayDate(plot.safeHarvestDate)}`}
+          </span>
         </div>
-        <div>
-          <dt>Last input</dt>
-          <dd>{plot.latestRecord.productName.split(' (')[0]}</dd>
-        </div>
-        <div>
-          <dt>Applied / PHI</dt>
-          <dd className="mono">
-            {formatDisplayDate(plot.latestRecord.sprayDate)} ({plot.latestRecord.phiDays}d)
-          </dd>
-        </div>
-        <div>
-          <dt>Re-entry (REI)</dt>
-          <dd className="mono">
-            {plot.reentrySafe ? (
-              `${plot.latestRecord.reiHours}h · clear`
-            ) : (
-              <span className="text-cloud">
-                Keep out {formatReiCountdown(plot.reiMinutesRemaining)}
-              </span>
-            )}
-          </dd>
-        </div>
-        <div className="spec-dl-wide">
-          <dt>Market clearance</dt>
-          <dd className="spec-markets mono">
-            <span className={plot.euExportEligible ? 'mk-ok' : 'mk-hold'}>
-              EU {plot.euExportEligible ? 'OK' : 'HOLD'}
-            </span>
-            <span className="mk-sep">/</span>
-            <span className={plot.usEpaEligible ? 'mk-ok' : 'mk-hold'}>
-              US {plot.usEpaEligible ? 'OK' : 'HOLD'}
-            </span>
-            {plot.omriOrganicEligible && (
-              <>
-                <span className="mk-sep">/</span>
-                <span className="mk-ok">OMRI</span>
-              </>
-            )}
-            {plot.repeatWarning && (
-              <>
-                <span className="mk-sep">/</span>
-                <span className="mk-warn">{plot.repeatWarning.label.toUpperCase()}</span>
-              </>
-            )}
-          </dd>
-        </div>
-      </dl>
+      </div>
 
-      {(plot.restrictedWarning || plot.repeatWarning) && (
-        <footer className="spec-notes">
-          {plot.restrictedWarning && (
-            <p className="spec-note is-alert">{plot.restrictedWarning}</p>
+      <div className="plot-meta">
+        <span>
+          Last spray <strong>{plot.latestRecord.productName.split(' (')[0]}</strong> on{' '}
+          {formatDisplayDate(plot.latestRecord.sprayDate)}
+        </span>
+        <span>
+          Label wait {plot.latestRecord.phiDays} days · re-entry{' '}
+          {plot.reentrySafe ? (
+            `${plot.latestRecord.reiHours} h (clear)`
+          ) : (
+            <strong className="text-cloud">
+              Keep out ({formatReiCountdown(plot.reiMinutesRemaining)})
+            </strong>
           )}
-          {plot.repeatWarning && (
-            <p className="spec-note is-warn">{plot.repeatWarning.detail}</p>
-          )}
-        </footer>
+          {plot.recordCount > 1 ? ` · ${plot.recordCount} sprays` : ''}
+        </span>
+      </div>
+
+      <div className="plot-markets">
+        <span className={`badge ${plot.euExportEligible ? 'badge-safe' : 'badge-restricted'}`}>
+          {plot.euExportEligible ? 'EU export OK' : 'EU export hold'}
+        </span>
+        <span className={`badge ${plot.usEpaEligible ? 'badge-safe' : 'badge-restricted'}`}>
+          {plot.usEpaEligible ? 'US OK' : 'US hold'}
+        </span>
+        {plot.omriOrganicEligible && <span className="badge badge-organic">Organic OK</span>}
+        {plot.repeatWarning && (
+          <span className="badge badge-wait" title={plot.repeatWarning.detail}>
+            <Repeat size={11} /> {plot.repeatWarning.label}
+          </span>
+        )}
+      </div>
+
+      {plot.repeatWarning && (
+        <p className="plot-stack-note">{plot.repeatWarning.detail}</p>
+      )}
+
+      {plot.restrictedWarning && (
+        <p className="plot-warning" title={plot.restrictedWarning}>
+          {plot.restrictedWarning}
+        </p>
       )}
     </article>
   );
 }
 
-function DiaryQueryBar({
-  records,
-  plots,
-}: {
-  records: SprayRecord[];
-  plots: PlotSafetySummary[];
-}) {
+function AskDiary({ records, plots }: { records: SprayRecord[]; plots: PlotSafetySummary[] }) {
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [result, setResult] = useState<{
@@ -448,49 +482,59 @@ function DiaryQueryBar({
   }
 
   return (
-    <section className="card query-card">
-      <div className="query-head">
-        <span className="eyebrow">DIARY LOOKUP (OFFLINE-READY)</span>
-        <span className="small muted">Answers strictly from confirmed dates above</span>
-      </div>
-
-      <form
-        className="query-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void ask(question);
-        }}
-      >
-        <input
-          className="input"
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Query a block or harvest date, e.g. Can I pick North Block today?"
-          aria-label="Query diary harvest readiness"
-        />
-        <button type="submit" className="btn btn-secondary" disabled={asking || !question.trim()}>
-          {asking ? 'Checking…' : 'Check ledger'}
-        </button>
-      </form>
-
-      <div className="query-examples">
-        <span className="small muted">Quick check:</span>
-        {examples.map((q) => (
-          <button key={q} type="button" className="text-link-btn" onClick={() => void ask(q)}>
-            {q}
-          </button>
-        ))}
-      </div>
-
-      {result && (
-        <div className="query-result">
-          <div className="query-result-meta">
-            <span className="mono small muted">Q: {result.question}</span>
-            <RouteBadge route={result.route} latencyMs={result.latencyMs} compact />
-          </div>
-          <p className="query-result-body">{result.answer}</p>
+    <section className="card">
+      <div className="card-head">
+        <div>
+          <h2 className="card-title">
+            <MessageCircle size={18} /> Ask your diary
+          </h2>
+          <p className="card-sub">
+            Plain-language answers that only use the dates in your diary. Works offline.
+          </p>
         </div>
-      )}
+      </div>
+      <div className="ask">
+        <form
+          className="ask-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void ask(question);
+          }}
+        >
+          <input
+            className="input"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="Can I harvest the back plot today?"
+            aria-label="Ask a question about your plots"
+          />
+          <button type="submit" className="btn btn-primary" disabled={asking || !question.trim()}>
+            <Send size={16} />
+            <span className="chip-label-long">{asking ? 'Checking…' : 'Ask'}</span>
+          </button>
+        </form>
+        <div className="chips">
+          {examples.map((q) => (
+            <button key={q} type="button" className="chip" onClick={() => void ask(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+        {result && (
+          <div className="answer">
+            <span className="answer-avatar">
+              <Sprout size={16} />
+            </span>
+            <div className="answer-body">
+              <span className="small muted">“{result.question}”</span>
+              <p className="answer-text">{result.answer}</p>
+              <div>
+                <RouteBadge route={result.route} latencyMs={result.latencyMs} compact />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

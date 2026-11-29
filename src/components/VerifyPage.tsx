@@ -9,6 +9,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { cropGlyph } from '../data/crops';
 import { diffDaysIso, formatDisplayDate, formatIsoDate } from '../engine/safetyMath';
 import { fetchLotPassport, type FetchPassportResult } from '../services/passport';
 
@@ -110,7 +111,7 @@ function renderBody(result: FetchPassportResult | null, passportId: string) {
         )}
         <div>
           <span className="eyebrow">
-            {p.crop} · {p.plot}
+            {cropGlyph(p.crop)} {p.crop} · {p.plot}
           </span>
           <h1>
             {!ready

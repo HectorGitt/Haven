@@ -31,7 +31,8 @@ import { formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safe
 import { answerHarvestQuestionHybrid } from '../services/hybridAi';
 import { CropIcon } from './CropIcon';
 import { RouteBadge } from './RouteBadge';
-import { FarmYardGrid, HarvestCalendarView, formatReiCountdown } from './FarmYardView';
+import { FarmYard, HarvestCalendarView, formatReiCountdown, plotKey } from './FarmYardView';
+import { MarketMark } from './MarketMark';
 
 interface Props {
   records: SprayRecord[];
@@ -43,7 +44,7 @@ interface Props {
   onDeleteRecord: (id: string) => Promise<void>;
 }
 
-type PlotViewMode = 'cards' | 'yard' | 'calendar';
+type PlotViewMode = 'yard' | 'list' | 'calendar';
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -83,72 +84,69 @@ export function FarmHome({
   const activeReiPlots = plots.filter((p) => !p.reentrySafe);
   const next = [...waiting].sort((a, b) => a.safeHarvestDate.localeCompare(b.safeHarvestDate))[0];
 
-  const [viewMode, setViewMode] = useState<PlotViewMode>('cards');
+  const [viewMode, setViewMode] = useState<PlotViewMode>('yard');
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selectedPlot = plots.find((p) => plotKey(p) === selectedKey) ?? plots[0] ?? null;
   const [showAll, setShowAll] = useState(false);
   const visibleRecords = showAll ? records : records.slice(0, 5);
 
   return (
     <>
-      <section className="hero">
-        <p className="hero-greeting">{greeting()}</p>
-        {plots.length === 0 ? (
-          <>
-            <h1 className="hero-headline">
-              Know the exact day each plot is <em>safe to harvest</em>.
-            </h1>
-            <p className="hero-sub">
-              Log each spray in your own words, even with no signal. Haven reads the label waiting
-              period and counts the days down for you.
-            </p>
-          </>
-        ) : ready.length === plots.length ? (
+      {plots.length === 0 ? (
+        <section className="hero">
+          <p className="hero-greeting">{greeting()}</p>
           <h1 className="hero-headline">
-            All {plots.length} plot{plots.length === 1 ? ' is' : 's are'} <em>safe to harvest</em>.
+            Know the exact day each plot is <em>safe to harvest</em>.
           </h1>
-        ) : ready.length > 0 ? (
-          <h1 className="hero-headline">
-            <em>
-              {ready.length} of {plots.length} plots
-            </em>{' '}
-            {ready.length === 1 ? 'is' : 'are'} safe to harvest today.
-          </h1>
-        ) : (
-          <h1 className="hero-headline">
-            Nothing to pick yet. Next plot clears on{' '}
-            <em>{formatDisplayDate(next!.safeHarvestDate)}</em>.
-          </h1>
-        )}
-
-        {plots.length > 0 && (
-          <div className="hero-stats">
-            <div className="hero-stat">
-              <strong>{ready.length}</strong>
-              <span>Ready today</span>
-            </div>
-            <div className="hero-stat">
-              <strong>{waiting.length}</strong>
-              <span>Still waiting</span>
-            </div>
-            <div className="hero-stat">
-              <strong>{alerts.length}</strong>
-              <span>Export / repeat alerts</span>
-            </div>
+          <p className="hero-sub">
+            Log each spray in your own words, even with no signal. Haven reads the label waiting
+            period and counts the days down for you.
+          </p>
+          <div className="hero-actions">
+            <button type="button" className="btn btn-primary btn-lg" onClick={onLog}>
+              <PenLine size={18} />
+              Log a spray
+            </button>
+            {records.length === 0 && (
+              <button type="button" className="btn btn-secondary btn-lg" onClick={onLoadDemoData}>
+                <Sprout size={18} />
+                Try with sample plots
+              </button>
+            )}
           </div>
-        )}
-
-        <div className="hero-actions">
+        </section>
+      ) : (
+        <header className="home-head">
+          <div>
+            <p className="home-greeting">{greeting()}</p>
+            <h1 className="home-headline">
+              {ready.length === plots.length ? (
+                <>
+                  All {plots.length} plot{plots.length === 1 ? ' is' : 's are'} safe to harvest.
+                </>
+              ) : ready.length > 0 ? (
+                <>
+                  {ready.length} of {plots.length} plots {ready.length === 1 ? 'is' : 'are'} safe
+                  to harvest today.
+                </>
+              ) : (
+                <>Nothing to pick yet. Next plot clears {formatDisplayDate(next!.safeHarvestDate)}.</>
+              )}
+            </h1>
+            <p className="home-tally">
+              <span className="tally is-safe">{ready.length} ready</span>
+              <span className="tally is-wait">
+                {plots.filter((p) => p.status === 'WAIT').length} waiting
+              </span>
+              {alerts.length > 0 && <span className="tally is-alert">{alerts.length} alert</span>}
+            </p>
+          </div>
           <button type="button" className="btn btn-primary btn-lg" onClick={onLog}>
             <PenLine size={18} />
             Log a spray
           </button>
-          {records.length === 0 && (
-            <button type="button" className="btn btn-secondary btn-lg" onClick={onLoadDemoData}>
-              <Sprout size={18} />
-              Try with sample plots
-            </button>
-          )}
-        </div>
-      </section>
+        </header>
+      )}
 
       {activeReiPlots.length > 0 && (
         <div className="alert alert-info" role="status">
@@ -196,22 +194,22 @@ export function FarmHome({
               <button
                 type="button"
                 role="tab"
-                aria-selected={viewMode === 'cards'}
-                className={viewMode === 'cards' ? 'active' : ''}
-                onClick={() => setViewMode('cards')}
-              >
-                <LayoutGrid size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                Cards
-              </button>
-              <button
-                type="button"
-                role="tab"
                 aria-selected={viewMode === 'yard'}
                 className={viewMode === 'yard' ? 'active' : ''}
                 onClick={() => setViewMode('yard')}
               >
                 <MapIcon size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                Farm yard
+                Fields
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'list'}
+                className={viewMode === 'list' ? 'active' : ''}
+                onClick={() => setViewMode('list')}
+              >
+                <LayoutGrid size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                List
               </button>
               <button
                 type="button"
@@ -226,7 +224,7 @@ export function FarmHome({
             </div>
           </div>
 
-          {viewMode === 'cards' && (
+          {viewMode === 'list' && (
             <div className="plot-grid">
               {plots.map((p) => (
                 <PlotCard key={`${p.plot}-${p.crop}`} plot={p} />
@@ -234,7 +232,26 @@ export function FarmHome({
             </div>
           )}
 
-          {viewMode === 'yard' && <FarmYardGrid plots={plots} />}
+          {viewMode === 'yard' && (
+            <div className="yard-layout">
+              <FarmYard
+                plots={plots}
+                selectedKey={selectedPlot ? plotKey(selectedPlot) : null}
+                onSelect={(key) => {
+                  setSelectedKey(key);
+                  // On a phone the details sit below the yard: bring them into view.
+                  if (window.matchMedia('(max-width: 899px)').matches) {
+                    requestAnimationFrame(() =>
+                      document
+                        .querySelector('.yard-layout .plot-card')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                    );
+                  }
+                }}
+              />
+              {selectedPlot && <PlotCard plot={selectedPlot} />}
+            </div>
+          )}
 
           {viewMode === 'calendar' && <HarvestCalendarView plots={plots} />}
 
@@ -290,11 +307,7 @@ export function FarmHome({
                           <CloudRain size={11} /> {r.rainMm3h} mm rain (08–11h)
                         </span>
                       )}
-                      <span
-                        className={`badge ${
-                          r.syncStatus === 'synced' ? 'badge-safe' : 'badge-neutral'
-                        }`}
-                      >
+                      <span className="sync-note">
                         {r.syncStatus === 'synced' ? <Cloud size={12} /> : <CloudOff size={12} />}
                         {r.syncStatus === 'synced'
                           ? 'Backed up'
@@ -427,16 +440,20 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
       </div>
 
       <div className="plot-markets">
-        <span className={`badge ${plot.euExportEligible ? 'badge-safe' : 'badge-restricted'}`}>
-          {plot.euExportEligible ? 'EU export OK' : 'EU export hold'}
+        <span className={`market ${plot.euExportEligible ? 'is-ok' : 'is-held'}`}>
+          <MarketMark ok={plot.euExportEligible} /> EU export
         </span>
-        <span className={`badge ${plot.usEpaEligible ? 'badge-safe' : 'badge-restricted'}`}>
-          {plot.usEpaEligible ? 'US OK' : 'US hold'}
+        <span className={`market ${plot.usEpaEligible ? 'is-ok' : 'is-held'}`}>
+          <MarketMark ok={plot.usEpaEligible} /> US
         </span>
-        {plot.omriOrganicEligible && <span className="badge badge-organic">Organic OK</span>}
+        {plot.omriOrganicEligible && (
+          <span className="market is-ok">
+            <MarketMark ok /> Organic
+          </span>
+        )}
         {plot.repeatWarning && (
-          <span className="badge badge-wait" title={plot.repeatWarning.detail}>
-            <Repeat size={11} /> {plot.repeatWarning.label}
+          <span className="market is-warn" title={plot.repeatWarning.detail}>
+            <Repeat size={12} /> {plot.repeatWarning.label}
           </span>
         )}
       </div>

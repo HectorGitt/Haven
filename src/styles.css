@@ -24,6 +24,9 @@
   --primary-ink: #fdfcf6;
   --primary-soft: #e2eee2;
   --leaf: #3e8e5a;
+  /* The land the fields sit on in the farm yard. */
+  --soil: #e6dcc6;
+  --soil-line: #d3c5a6;
 
   --safe: #237a45;
   --safe-bg: #e1f1e4;
@@ -71,6 +74,8 @@
     --primary-ink: #0d1a12;
     --primary-soft: #1d3326;
     --leaf: #79d39a;
+    --soil: #221e17;
+    --soil-line: #3a3326;
     --safe: #74d494;
     --safe-bg: #15301f;
     --safe-line: #24513a;
@@ -3070,4 +3075,248 @@ button.status-chip:hover {
   .yard-tile {
     grid-column: span 1 !important;
   }
+}
+
+/* ---------------------------------------------------------------------
+   Home: plain headline, then the farm drawn as fields
+   --------------------------------------------------------------------- */
+
+.home-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 2px 8px;
+}
+
+.home-greeting {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.home-headline {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 5.5vw, 2.3rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  max-width: 24ch;
+}
+
+.home-tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tally::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.tally.is-safe { color: var(--safe); }
+.tally.is-wait { color: var(--wait); }
+.tally.is-alert { color: var(--alert); }
+
+.yard-layout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .yard-layout {
+    grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
+  }
+}
+
+/* The land: soil-coloured ground with paths (the gaps) between fields. */
+.yard {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row dense;
+  grid-auto-rows: minmax(150px, auto);
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--soil);
+  border: 1px solid var(--soil-line);
+}
+
+/* Three columns only while the yard has the full width (the details card sits beside it
+   from 900px up). */
+@media (min-width: 640px) and (max-width: 899px) {
+  .yard {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.yard-field {
+  --field: var(--wait-bg);
+  --field-ink: var(--wait);
+  --field-rows: var(--wait-line);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.yard-field.is-wide {
+  grid-column: span 2;
+}
+
+.yard-field.is-safe {
+  --field: var(--safe-bg);
+  --field-ink: var(--safe);
+  --field-rows: var(--safe-line);
+}
+
+.yard-field.is-restricted {
+  --field: var(--alert-bg);
+  --field-ink: var(--alert);
+  --field-rows: var(--alert-line);
+}
+
+.yard-field:hover {
+  transform: translateY(-1px);
+}
+
+.yard-field:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.yard-field.is-selected {
+  box-shadow: 0 0 0 3px var(--field-ink);
+}
+
+/* Crop rows: evenly spaced lines across the field, like planted rows. */
+.yard-field-rows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.55;
+  background-image: repeating-linear-gradient(
+    -24deg,
+    transparent 0 14px,
+    var(--field-rows) 14px 16px
+  );
+}
+
+.yard-field > :not(.yard-field-rows) {
+  position: relative;
+}
+
+.yard-field-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--field-ink);
+}
+
+.yard-field-crop {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--leaf);
+}
+
+.yard-field-flags {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.yard-field-count {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--field-ink);
+}
+
+.yard-field-count strong {
+  color: inherit;
+  font-family: var(--font-display);
+  font-size: 2.6rem;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.yard-field-count small {
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.yard-field.is-safe .yard-field-count {
+  align-items: center;
+}
+
+.yard-field-name {
+  display: flex;
+  flex-direction: column;
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.yard-field-name small {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-transform: capitalize;
+}
+
+/* Market status as plain text with a check or a cross, not pills. */
+.market {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.market.is-ok { color: var(--safe); }
+.market.is-held { color: var(--alert); }
+.market.is-warn { color: var(--wait); }
+
+.plot-markets:has(.market) {
+  gap: 14px;
+}
+
+.sync-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
 }

@@ -54,7 +54,8 @@ export function startMonitoring(): void {
   window.addEventListener('unhandledrejection', (ev) => reportError(ev.reason, 'unhandledrejection'));
 
   const rt = getFirebaseRuntime();
-  if (rt.app && !import.meta.env.DEV) {
+  // Not in dev, and not in emulator builds (their fake API key can't reach Firebase).
+  if (rt.app && !import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS !== 'true') {
     void import('firebase/performance')
       .then(({ getPerformance }) => getPerformance(rt.app!))
       .catch((err) => console.warn('[Haven] Performance monitoring not started:', err));

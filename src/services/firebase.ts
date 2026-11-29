@@ -196,7 +196,7 @@ export async function syncRemoteConfigProducts(): Promise<{
   source: 'remote_config' | 'bundled_default';
 }> {
   const rt = getFirebaseRuntime();
-  if (!rt.remoteConfig || !navigator.onLine) {
+  if (!rt.remoteConfig || !navigator.onLine || metaEnv.VITE_USE_EMULATORS === 'true') {
     return {
       products: DEFAULT_PRODUCTS,
       cloudModelName: rt.cloudModelName,

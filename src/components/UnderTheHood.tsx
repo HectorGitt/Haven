@@ -19,12 +19,13 @@ import {
 import { getFirebaseRuntime } from '../services/firebase';
 import type { NanoCapabilities } from '../services/hybridAi';
 import type { ProductEntry, QueuedEscalationItem, RegionPack } from '../types';
+import type { LabelSource } from '../services/labels';
 import { TestHarness } from './TestHarness';
 import { MarketMark } from './MarketMark';
 
 interface Props {
   products: ProductEntry[];
-  productSource: 'remote_config' | 'bundled_default';
+  productSource: LabelSource;
   region: RegionPack;
   nanoCap: NanoCapabilities;
   firebaseConfigured: boolean;
@@ -202,13 +203,15 @@ export function UnderTheHood({
                 }
               />
               <Check
-                ok={productSource === 'remote_config'}
-                label="Label table from Remote Config"
-                detail={
-                  productSource === 'remote_config'
-                    ? `${verifiedCount} sourced labels${shelfCount ? ` + ${shelfCount} on your shelf` : ''}, updated over the air`
-                    : `${verifiedCount} sourced labels bundled offline${shelfCount ? ` + ${shelfCount} on your shelf` : ''}`
-                }
+                ok={productSource !== 'bundled'}
+                label="Label table from Firestore"
+                detail={`${verifiedCount} sourced labels${shelfCount ? ` + ${shelfCount} on your shelf` : ''}, ${
+                  productSource === 'firestore'
+                    ? 'live: corrections reach this phone at once'
+                    : productSource === 'firestore_cached'
+                      ? 'saved on this phone for offline use'
+                      : 'built-in copy until the first sync'
+                }`}
               />
               <Check
                 ok={isOnline}
@@ -271,7 +274,11 @@ export function UnderTheHood({
             </p>
           </div>
           <span className="badge badge-neutral">
-            {productSource === 'remote_config' ? 'Live from Remote Config' : 'Bundled offline copy'}
+            {productSource === 'firestore'
+              ? 'Live from Firestore'
+              : productSource === 'firestore_cached'
+                ? 'Saved on this phone'
+                : 'Built-in copy'}
           </span>
         </div>
         <div className="table-wrap">

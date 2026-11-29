@@ -2,7 +2,7 @@
 //   npx firebase-tools emulators:exec --only firestore,auth --project demo-haven "npm run test:emulator"
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { initializeApp } from 'firebase-admin/app';
+import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { deleteGrowerData } from './account.js';
@@ -11,7 +11,7 @@ before(() => {
   if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
     throw new Error('Run with the Firestore and Auth emulators (see the comment at the top).');
   }
-  initializeApp({ projectId: 'demo-haven' });
+  if (!getApps().length) initializeApp({ projectId: 'demo-haven' });
 });
 
 test("deleting a grower removes all of their data and none of anyone else's", async () => {

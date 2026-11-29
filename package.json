@@ -11,9 +11,9 @@
     "test": "tsx --test tests/*.test.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test:functions": "node --test functions/harvest.test.js functions/limits.test.js",
+    "test:functions": "node --test functions/harvest.test.js functions/limits.test.js functions/labels.test.js",
     "test:rules": "tsx --test --test-concurrency=1 tests/rules/*.test.ts",
-    "test:emulator": "node --test functions/account.emulator.test.js",
+    "test:emulator": "node --test --test-concurrency=1 functions/account.emulator.test.js functions/labels.emulator.test.js",
     "test:e2e": "node --test --test-concurrency=1 tests/e2e/*.e2e.test.mjs"
   },
   "dependencies": {

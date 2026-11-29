@@ -715,7 +715,18 @@ service cloud.firestore {
       }
     }
 
-    // 5. Default Deny for all other collections and subcollections
+    // 5. The label table: reference data every phone reads (and caches for offline use).
+    //    Only the server writes it (refreshLabelTable), so no phone can change a waiting period.
+    match /label_products/{productId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /label_meta/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 6. Default Deny for all other collections and subcollections
     match /{document=**} {
       allow read, write: if false;
     }

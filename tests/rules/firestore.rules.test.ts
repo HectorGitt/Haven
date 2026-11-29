@@ -111,6 +111,27 @@ describe('public crate passports: lot_passports', () => {
   });
 });
 
+describe('label table: label_products', () => {
+  test('anyone can read the label table, signed in or not', async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'label_products', 'lambda-cyhalothrin'), { id: 'lambda-cyhalothrin', defaultPhiDays: 7 })
+    );
+    await assertSucceeds(getDoc(doc(anon(), 'label_products', 'lambda-cyhalothrin')));
+    await assertSucceeds(getDocs(collection(alice(), 'label_products')));
+    await assertSucceeds(getDoc(doc(anon(), 'label_meta', 'current')));
+  });
+
+  test('no phone can add, change or delete a label', async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'label_products', 'lambda-cyhalothrin'), { id: 'lambda-cyhalothrin', defaultPhiDays: 7 })
+    );
+    await assertFails(setDoc(doc(alice(), 'label_products', 'lambda-cyhalothrin'), { id: 'lambda-cyhalothrin', defaultPhiDays: 0 }));
+    await assertFails(setDoc(doc(alice(), 'label_products', 'new-thing'), { id: 'new-thing' }));
+    await assertFails(deleteDoc(doc(alice(), 'label_products', 'lambda-cyhalothrin')));
+    await assertFails(setDoc(doc(alice(), 'label_meta', 'current'), { count: 0 }));
+  });
+});
+
 describe('everything else', () => {
   test('the user root document and unknown collections are closed', async () => {
     await assertFails(getDoc(doc(alice(), 'users', 'alice')));

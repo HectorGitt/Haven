@@ -21,7 +21,8 @@ import { describeAccount, type AccountInfo } from './services/account';
 import { enableReminders, remindersOn } from './services/notify';
 import { DEFAULT_PRODUCTS } from './data/products';
 import { REGION_LIST, REGION_PACKS } from './data/regions';
-import { getFirebaseRuntime, syncRemoteConfigProducts } from './services/firebase';
+import { getFirebaseRuntime, syncRemoteConfig } from './services/firebase';
+import { subscribeLabelTable, type LabelSource } from './services/labels';
 import {
   detectChromeNano,
   initializeChromeNanoModel,
@@ -87,9 +88,7 @@ export function App() {
   const [shelfRecords, setShelfRecords] = useState<ShelfProductRecord[]>(() =>
     loadLocalShelfProducts()
   );
-  const [productSource, setProductSource] = useState<'remote_config' | 'bundled_default'>(
-    'bundled_default'
-  );
+  const [productSource, setProductSource] = useState<LabelSource>('bundled');
   // Start from the copy saved on this phone so the first frame already shows the farm,
   // instead of flashing the empty welcome screen until the (network) load finishes.
   const [records, setRecords] = useState<SprayRecord[]>(() => loadLocalRecords());
@@ -320,25 +319,12 @@ export function App() {
         return merged;
       })
     );
-    void syncRemoteConfigProducts().then((res) => {
-      // Preserve bundled citations/chemicalGroups when Remote Config supplies older rows
-      const byDefault = new Map(DEFAULT_PRODUCTS.map((d) => [d.id, d]));
-      const merged = res.products.map((p) => {
-        const def = byDefault.get(p.id);
-        return def
-          ? {
-              ...def,
-              ...p,
-              chemicalGroup: p.chemicalGroup ?? def.chemicalGroup,
-              labelCitation: p.labelCitation ?? def.labelCitation,
-            }
-          : p;
-      });
-      for (const d of DEFAULT_PRODUCTS) {
-        if (!merged.some((m) => m.id === d.id)) merged.push(d);
-      }
-      setBaseProducts(merged);
-      setProductSource(res.source);
+    // Remote Config now only carries settings (the cloud model name).
+    void syncRemoteConfig();
+    // The label table: live from Firestore, saved on the phone for offline use.
+    return subscribeLabelTable((table, source) => {
+      setBaseProducts(table);
+      setProductSource(source);
     });
   }, []);
 

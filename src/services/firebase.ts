@@ -25,8 +25,6 @@ import {
   type RemoteConfig,
 } from 'firebase/remote-config';
 import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
-import { DEFAULT_PRODUCTS } from '../data/products';
-import type { ProductEntry } from '../types';
 
 export interface FirebaseRuntime {
   configured: boolean;
@@ -131,10 +129,7 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   try {
     remoteConfig = getRemoteConfig(app);
     remoteConfig.settings.minimumFetchIntervalMillis = 60_000;
-    remoteConfig.defaultConfig = {
-      cloud_model_name: defaultCloudModel,
-      product_phi_table_json: JSON.stringify(DEFAULT_PRODUCTS),
-    };
+    remoteConfig.defaultConfig = { cloud_model_name: defaultCloudModel };
   } catch (err) {
     console.warn('[Haven] Remote Config init warning:', err);
   }
@@ -190,43 +185,14 @@ export async function ensureGrowerUid(): Promise<string | null> {
   return attempt;
 }
 
-export async function syncRemoteConfigProducts(): Promise<{
-  products: ProductEntry[];
-  cloudModelName: string;
-  source: 'remote_config' | 'bundled_default';
-}> {
+/** Remote Config carries settings only (the cloud model name); the label table is in Firestore. */
+export async function syncRemoteConfig(): Promise<void> {
   const rt = getFirebaseRuntime();
-  if (!rt.remoteConfig || !navigator.onLine || metaEnv.VITE_USE_EMULATORS === 'true') {
-    return {
-      products: DEFAULT_PRODUCTS,
-      cloudModelName: rt.cloudModelName,
-      source: 'bundled_default',
-    };
-  }
-
+  if (!rt.remoteConfig || !navigator.onLine || metaEnv.VITE_USE_EMULATORS === 'true') return;
   try {
     await fetchAndActivate(rt.remoteConfig);
-    const modelName = getString(rt.remoteConfig, 'cloud_model_name') || rt.cloudModelName;
-    const rawTable = getString(rt.remoteConfig, 'product_phi_table_json');
-    rt.cloudModelName = modelName;
-
-    if (rawTable) {
-      const parsed = JSON.parse(rawTable) as ProductEntry[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return {
-          products: parsed,
-          cloudModelName: modelName,
-          source: 'remote_config',
-        };
-      }
-    }
+    rt.cloudModelName = getString(rt.remoteConfig, 'cloud_model_name') || rt.cloudModelName;
   } catch (err) {
     console.warn('[Haven] Remote Config fetch skipped (offline or unconfigured):', err);
   }
-
-  return {
-    products: DEFAULT_PRODUCTS,
-    cloudModelName: rt.cloudModelName,
-    source: 'bundled_default',
-  };
 }

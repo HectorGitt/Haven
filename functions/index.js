@@ -1,4 +1,4 @@
-import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { setGlobalOptions, logger } from 'firebase-functions/v2';
 import { defineSecret } from 'firebase-functions/params';
@@ -9,6 +9,8 @@ import { TextToSpeechClient } from '@google-cloud/text-to-speech';
 import { localDateAndHour, plotsClearingOn, reminderText } from './harvest.js';
 import { enforceLimit } from './limits.js';
 import { deleteGrowerData } from './account.js';
+import { refreshCuratedLabels } from './labels.js';
+import { timingSafeEqual } from 'node:crypto';
 
 setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
 initializeApp();
@@ -239,3 +241,39 @@ export const deleteMyAccount = onCall({ enforceAppCheck: true, invoker: 'public'
   logger.info('Grower deleted their account', { counts });
   return { ok: true, counts };
 });
+
+// ---------------------------------------------------------------------------
+// The label table in Firestore. Refreshed daily from the reviewed list (and, from Phase 2,
+// the registry imports); on demand by the operator with the LABELS_ADMIN_TOKEN key.
+// ---------------------------------------------------------------------------
+
+const LABELS_ADMIN_TOKEN = defineSecret('LABELS_ADMIN_TOKEN');
+
+export const refreshLabelTable = onSchedule({ schedule: 'every 24 hours', timeZone: 'UTC' }, async () => {
+  const result = await refreshCuratedLabels();
+  logger.info('Label table refreshed', result);
+});
+
+function sameSecret(given, expected) {
+  const a = Buffer.from(String(given ?? ''));
+  const b = Buffer.from(String(expected ?? ''));
+  return a.length === b.length && b.length >= 32 && timingSafeEqual(a, b);
+}
+
+export const refreshLabelTableNow = onRequest(
+  { invoker: 'public', secrets: [LABELS_ADMIN_TOKEN] },
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).send('Use POST.');
+      return;
+    }
+    const given = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!sameSecret(given, LABELS_ADMIN_TOKEN.value())) {
+      res.status(403).send('Forbidden.');
+      return;
+    }
+    const result = await refreshCuratedLabels();
+    logger.info('Label table refreshed on demand', result);
+    res.json({ ok: true, ...result });
+  }
+);

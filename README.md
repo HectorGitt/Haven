@@ -1,8 +1,8 @@
 # Haven — Global Offline-First Spray Diary, PHI & Export MRL Compliance
 
-**Live App:** [https://haven-spray-diary.web.app](https://haven-spray-diary.web.app) · **License:** Apache-2.0
+**Live App:** [https://haven-spray-diary.web.app](https://haven-spray-diary.web.app) · **License:** Apache-2.0 · [![CI](https://github.com/HectorGitt/Haven/actions/workflows/ci.yml/badge.svg)](https://github.com/HectorGitt/Haven/actions/workflows/ci.yml)
 
-Built with **Firebase AI Logic** (`InferenceMode.PREFER_ON_DEVICE` + `InferenceMode.ONLY_IN_CLOUD`), **Chrome Built-in Gemini Nano**, **Firestore Offline Persistence & Live Co-op Rooms**, **Firebase Remote Config**, **Firebase Anonymous Auth**, **Firebase App Check** (`reCAPTCHA Enterprise`), **Cloud Functions for Firebase**, **Firebase Cloud Messaging**, **Google Maps Platform** (Maps Static satellite + Weather API) and **Cloud Text-to-Speech**.
+Built with **Firebase AI Logic** (`InferenceMode.PREFER_ON_DEVICE` + `InferenceMode.ONLY_IN_CLOUD`), **Chrome Built-in Gemini Nano**, **Firestore Offline Persistence & Live Co-op Rooms**, **Firebase Remote Config**, **Firebase Authentication** (anonymous first, linkable to Google or phone), **Firebase App Check** (`reCAPTCHA Enterprise`), **Cloud Functions for Firebase**, **Firebase Cloud Messaging**, **Firebase Performance Monitoring**, **Google Cloud Error Reporting**, **Google Maps Platform** (Maps Static satellite + Weather API) and **Cloud Text-to-Speech**.
 
 ---
 
@@ -42,7 +42,21 @@ Every crop sprayed with an insecticide, fungicide, or herbicide has two mandator
    - **`harvestReminders`** (scheduled hourly): at **7 am in each phone's own time zone**, sends a **Firebase Cloud Messaging** web push on the morning a plot clears its strictest waiting period, flagging export restrictions. **`confirmReminders`** sends an immediate "reminders are on" notification so the farmer sees it work on their phone. Device tokens live under `users/{uid}/devices`, writable only by their owner.
 7. **Live Multi-Device Co-op Gate & Scannable Crate QR Passports (`/verify/{id}`):**
    - Share a 6-character Co-op code across member phones and the packhouse desk (`Firestore onSnapshot`) to screen shared shipments against `EU export`, `US buyer`, `Organic`, or `Local market` rules.
+   - **Roles, enforced by the security rules:** the room's creator is its **manager** (renames the room, changes roles, removes members); members who join with the code are **growers** (share their own plots); a manager can make anyone an **inspector** (packhouse, buyer or auditor: reads every lot, publishes nothing). Knowing a room's code is not enough to read its lots: only members can.
    - Print real ISO QR crate labels (`qrcode-generator`) that open a zero-login `/verify/{id}` check page recomputing harvest readiness *for today* backed by a **SHA-256 chain digest** over every confirmed spray record.
+
+---
+
+## Built to Run for Real
+Haven is built as a product farmers can rely on, not a demo:
+
+- **No diary is ever stranded on a phone.** A record saved before the grower has an account (first use with no signal) or whose upload failed is kept as unsent and sent automatically when signal returns. Merging a phone's copy with the server never drops unsent work ([tests/sync.test.ts](tests/sync.test.ts)).
+- **Room for the offline queue.** Notes and label photos saved with no signal live in IndexedDB, not ~5 MB `localStorage`, and Haven asks the browser to keep its storage persistent.
+- **Save your diary to an account.** Growers start anonymous (no sign-up, works offline) and can link that same account to **Google** or a **phone number**, so the diary survives a lost or reset phone. Signing in on a new phone brings that phone's records into the existing account; sample plots are never copied.
+- **Your data, your call.** *Download my data* exports the diary, Farm Shelf and offline notes as JSON. *Delete my account and data* runs the `deleteMyAccount` function: diary, shelf, reminder devices, crate passports, co-op lots in every room, then the sign-in account itself, in an order that is safe to retry.
+- **Knowing when it breaks.** Uncaught errors are reported (message, stack and page only, never notes or locations) to **Google Cloud Error Reporting** through `reportClientError`; a crashed screen shows a reload button instead of a blank page; **Performance Monitoring** tracks load and network timings on real phones.
+- **Cost and abuse limits.** `weather`, `speak` and `reportClientError` enforce per-grower hourly limits ([functions/limits.js](functions/limits.js)) on top of App Check.
+- **Operations runbook.** Sign-in providers, SMS fraud protection, budget alerts, AI rate limits, failure alerts and Firestore backups: [docs/operations.md](docs/operations.md).
 
 ---
 
@@ -51,6 +65,7 @@ While testing Chrome's built-in Gemini Nano on an integrated-GPU laptop, we capt
 - Nano occasionally returned `"sprayDate": "today"` or `"-1"` on notes saying *"yesterday"* or *"10 days ago"* → Haven rejects non-ISO dates and prioritizes deterministic relative-date resolution on-device.
 - Nano copied the primary spray into `additionalItems` when asked to split notes → Haven trimmed `NANO_JSON_SCHEMA` to 5 core fields (cutting CPU token latency) and routes multi-product tank mixes to Cloud Gemini.
 - Naive sentence-wide fuzzy matching once turned `"supply shed"` into a product → Haven restricts typo matching to isolated tokens of length `>= 5` and verifies in `npm test` that ordinary English words never resolve to a chemical.
+- Nano flagged the plain one-product note *"Sprayed Karate on the tomatoes yesterday, North Block."* as "may cover more than one spray" in every take → on the device, code overrules that flag only when the note names exactly one known product and has no word that could join a second (*and, with, plus, then, mix* and their Spanish, French and Portuguese forms); anything else still goes to the cloud.
 
 ---
 
@@ -60,8 +75,8 @@ While testing Chrome's built-in Gemini Nano on an integrated-GPU laptop, we capt
 # 1. Install dependencies
 npm install
 
-# 2. Run automated safety, extraction & held-out regression tests
-npm test
+# 2. Lint, typecheck, and run the safety, extraction, held-out and sync tests
+npm run lint && npm run typecheck && npm test
 
 # 3. Start local dev server
 npm run dev
@@ -70,14 +85,32 @@ npm run dev
 npm run build
 ```
 
+### Tests and CI
+Every push runs [GitHub Actions](.github/workflows/ci.yml): lint, typecheck, unit tests, Cloud Functions tests and the production build, plus three emulator suites (they need Java 21 locally):
+
+```bash
+# Security rules: owner-only diary, co-op roles, public-but-unlistable passports (23 tests)
+npx firebase-tools emulators:exec --only firestore --project demo-haven "npm run test:rules"
+
+# Account deletion removes all of one grower's data and none of anyone else's
+npm ci --prefix functions
+npx firebase-tools emulators:exec --only firestore,auth --project demo-haven "npm run test:emulator"
+
+# End-to-end: two browsers share a co-op room; the manager makes the grower an inspector
+VITE_USE_EMULATORS=true VITE_FIREBASE_API_KEY=demo-api-key VITE_FIREBASE_PROJECT_ID=demo-haven \
+  VITE_FIREBASE_AUTH_DOMAIN=demo-haven.firebaseapp.com VITE_FIREBASE_APP_ID=1:000000000000:web:0000000000000000 \
+  npm run build
+npx firebase-tools emulators:exec --only auth,firestore --project demo-haven "npm run test:e2e"
+```
+
 ### Firebase & Chrome Gemini Nano Setup
 1. Copy `.env.example` to `.env.local` and add your Firebase Web App config (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, etc.).
-2. Enable **Anonymous Authentication** in Firebase Console → Authentication → Sign-in method.
-3. Provision Firebase AI Logic & deploy rules/Remote Config:
+2. In Firebase Console → Authentication → Sign-in method, enable **Anonymous**, plus **Google** and **Phone** for "Save your diary" (see [docs/operations.md](docs/operations.md) for the SMS region policy).
+3. Provision Firebase AI Logic & deploy rules, indexes, Remote Config and the app:
    ```bash
    npx -y firebase-tools@latest init ailogic
    npx tsx scripts/remoteconfig-template.ts
-   npx -y firebase-tools@latest deploy --only firestore:rules,remoteconfig,hosting
+   npx -y firebase-tools@latest deploy --only firestore:rules,firestore:indexes,remoteconfig,hosting
    ```
 4. Optional Google APIs (each feature hides itself when its key is missing):
    - **Satellite fields:** a browser key restricted to the *Maps Static API* and your site's referrers → `VITE_MAPS_BROWSER_KEY`.
@@ -87,6 +120,6 @@ npm run build
      npx -y firebase-tools@latest functions:secrets:set MAPS_SERVER_KEY
      npx -y firebase-tools@latest deploy --only functions
      ```
-     The default compute service account needs `Cloud Datastore User` and `Firebase Cloud Messaging API Admin` for the reminder functions. Function helpers are tested with `node --test functions/harvest.test.js`.
+     The default compute service account needs `Cloud Datastore User` and `Firebase Cloud Messaging API Admin` for the reminder functions. Function helpers are tested with `npm run test:functions`.
 5. For local App Check development (`VITE_FIREBASE_APPCHECK_DEBUG=true`), register the debug token under **Firebase Console → App Check → Apps → Manage debug tokens**.
 6. In Chrome Desktop, check `chrome://on-device-internals` (or enable `chrome://flags/#prompt-api-for-gemini-nano` and `#optimization-guide-on-device-model`), then click **Get on-device AI** in Haven's top bar.

@@ -1,4 +1,4 @@
-import type { InferenceRoute, InferenceTelemetry } from '../types';
+import type { InferenceTelemetry } from '../types';
 
 export interface TelemetrySnapshot {
   onDeviceCount: number;

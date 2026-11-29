@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -139,13 +139,16 @@ export function CoopHub({ userRecords, products }: Props) {
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const userPlots = summarizePlots(userRecords, formatIsoDate(new Date()), products);
+  const userPlots = useMemo(
+    () => summarizePlots(userRecords, formatIsoDate(new Date()), products),
+    [userRecords, products]
+  );
 
   // Sync user's confirmed plots into the active Co-op room whenever records change
   useEffect(() => {
     if (!session) return;
     void syncPlotsToCoopRoom(session, userPlots);
-  }, [session, userRecords, products]);
+  }, [session, userPlots]);
 
   // Subscribe to real-time updates in the active Co-op room
   useEffect(() => {

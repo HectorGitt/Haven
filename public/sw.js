@@ -1,3 +1,4 @@
+/* global __HAVEN_PRECACHE_URLS__ */
 // Haven service worker: precaches the full app shell so it opens with no signal.
 // The two placeholders below are filled in at build time by vite.config.ts.
 const PRECACHE_URLS = __HAVEN_PRECACHE_URLS__;

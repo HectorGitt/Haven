@@ -8,16 +8,11 @@ import { getFirebaseRuntime } from './firebase';
 import { recordTelemetryEvent } from './telemetry';
 import { mapModelOutput, parseNoteWithRules } from '../engine/extraction';
 import {
-  findMentionedProducts,
   formatIsoDate,
-  matchProductFromTable,
-  normalizeCropName,
-  resolveRelativeDate,
   summarizePlots,
   formatDisplayDate,
 } from '../engine/safetyMath';
 import type {
-  ExtractedSprayItem,
   InferenceRoute,
   InferenceTelemetry,
   ParsedSprayDraft,

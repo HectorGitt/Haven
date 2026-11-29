@@ -1,70 +1,52 @@
+import { useMemo } from 'react';
+import qrcode from 'qrcode-generator';
+
 interface Props {
-  seed: string;
-  lotCode: string;
+  /** The text the QR encodes, normally the public /verify/{id} URL. */
+  value: string;
+  /** Short human-readable code printed under the symbol. */
+  label?: string;
+  /** Rendered width and height in CSS pixels. */
+  size?: number;
 }
 
 /**
- * Generates a crisp, deterministic finder-pattern verification matrix SVG
- * from a SHA-256 record digest — zero external libraries or network calls.
+ * A real, scannable QR code (error correction M) drawn as a single SVG path.
+ * Generated on the device, so it also works offline.
  */
-export function QrStamp({ seed, lotCode }: Props) {
-  const size = 21;
-  const cells: boolean[][] = Array.from({ length: size }, () =>
-    Array(size).fill(false)
-  );
-
-  function drawFinder(r0: number, c0: number) {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
-        const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        cells[r0 + r][c0 + c] = isBorder || isCenter;
+export function QrStamp({ value, label, size = 112 }: Props) {
+  const { path, count } = useMemo(() => {
+    const qr = qrcode(0, 'M');
+    qr.addData(value);
+    qr.make();
+    const n = qr.getModuleCount();
+    let d = '';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
       }
     }
-  }
+    return { path: d, count: n };
+  }, [value]);
 
-  drawFinder(0, 0);
-  drawFinder(0, size - 7);
-  drawFinder(size - 7, 0);
-
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const inFinder =
-        (r < 8 && c < 8) ||
-        (r < 8 && c >= size - 8) ||
-        (r >= size - 8 && c < 8);
-      if (inFinder) continue;
-      hash ^= (r * 31 + c * 17) & 0xff;
-      hash = Math.imul(hash, 16777619);
-      cells[r][c] = ((hash >>> 3) & 1) === 1;
-    }
-  }
+  // 4-module quiet zone, as the QR spec asks, so phone cameras lock on reliably.
+  const quiet = 4;
+  const box = count + quiet * 2;
 
   return (
-    <div className="qr-stamp" title={`Tamper-evident Lot Passport ${lotCode}`}>
+    <div className="qr-stamp" title={value}>
       <svg
-        width="84"
-        height="84"
-        viewBox={`0 0 ${size} ${size}`}
+        width={size}
+        height={size}
+        viewBox={`${-quiet} ${-quiet} ${box} ${box}`}
         shapeRendering="crispEdges"
-        aria-label={`Verification QR stamp ${lotCode}`}
+        role="img"
+        aria-label={label ? `QR code for ${label}` : 'QR code'}
       >
-        <rect width={size} height={size} fill="#ffffff" />
-        {cells.map((row, r) =>
-          row.map((filled, c) =>
-            filled ? (
-              <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#142218" />
-            ) : null
-          )
-        )}
+        <rect x={-quiet} y={-quiet} width={box} height={box} fill="#ffffff" />
+        <path d={path} fill="#142218" />
       </svg>
-      <span className="qr-code-label">{lotCode}</span>
+      {label && <span className="qr-code-label">{label}</span>}
     </div>
   );
 }

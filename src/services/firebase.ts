@@ -84,13 +84,22 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   try {
     const debugMode = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG === 'true';
     if (debugMode && typeof self !== 'undefined') {
-      (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      // A pre-registered token (firebase appcheck:debugtokens:create) works with no console
+      // step; `true` makes the SDK print a fresh one that must be registered by hand.
+      const registeredToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
+      (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+        registeredToken || true;
     }
-    const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || 'debug-placeholder-key';
-    appCheck = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(siteKey),
-      isTokenAutoRefreshEnabled: true,
-    });
+    const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
+    if (siteKey || debugMode) {
+      // In debug mode the provider is never called, so a placeholder key is fine there.
+      appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(siteKey || 'debug-placeholder-key'),
+        isTokenAutoRefreshEnabled: true,
+      });
+    } else {
+      console.warn('[HarvestSafe] App Check skipped: no reCAPTCHA Enterprise site key in this build.');
+    }
   } catch (err) {
     console.warn('[HarvestSafe] App Check init warning:', err);
   }
@@ -99,6 +108,9 @@ export function getFirebaseRuntime(): FirebaseRuntime {
   let db: Firestore | null = null;
   try {
     db = initializeFirestore(app, {
+      // Optional record fields (restrictedWarning, safeReentryIso…) are often undefined;
+      // without this every such write throws and the record never syncs.
+      ignoreUndefinedProperties: true,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),

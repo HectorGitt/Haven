@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Sprout,
-  Wifi,
-  WifiOff,
-  Cpu,
-  BookOpen,
-  FileCheck2,
-  FlaskConical,
-  Database,
-  Globe,
-  Download,
+  Home,
+  PenLine,
   Users,
+  ScrollText,
+  Cpu,
+  Cloud,
+  ShieldCheck,
+  Download,
+  Globe,
   CheckCircle2,
+  X,
+  type LucideIcon,
 } from 'lucide-react';
 import { DEFAULT_PRODUCTS } from './data/products';
 import { REGION_LIST, REGION_PACKS } from './data/regions';
@@ -24,6 +24,8 @@ import {
 } from './services/hybridAi';
 import { computeRecordIntegrityHash } from './services/telemetry';
 import { computeSafetyIntervals } from './engine/safetyMath';
+import { applyLabelToEntries } from './engine/extraction';
+import { readProductLabelBase64 } from './services/labelReader';
 import {
   buildSampleDemoRecords,
   fetchAllRecords,
@@ -40,16 +42,25 @@ import type {
   SprayRecord,
 } from './types';
 import { SprayLogger } from './components/SprayLogger';
-import { PlotDashboard } from './components/PlotDashboard';
+import { FarmHome } from './components/FarmHome';
 import { BuyerReport } from './components/BuyerReport';
-import { TestHarness } from './components/TestHarness';
 import { CoopHub } from './components/CoopHub';
-import { HybridTelemetryBar } from './components/HybridTelemetryBar';
+import { UnderTheHood } from './components/UnderTheHood';
+import { ReviewQueue } from './components/ReviewQueue';
+import { BrandMark } from './components/BrandMark';
 
-type Tab = 'diary' | 'coop' | 'report' | 'benchmark' | 'products';
+type Tab = 'farm' | 'log' | 'coop' | 'passport' | 'lab';
+
+const NAV: { id: Tab; label: string; short: string; icon: LucideIcon; title: string }[] = [
+  { id: 'farm', label: 'My farm', short: 'Farm', icon: Home, title: 'My farm' },
+  { id: 'log', label: 'Log a spray', short: 'Log', icon: PenLine, title: 'Log a spray' },
+  { id: 'coop', label: 'Co-op gate', short: 'Co-op', icon: Users, title: 'Co-op & packhouse gate' },
+  { id: 'passport', label: 'Harvest passport', short: 'Passport', icon: ScrollText, title: 'Harvest passport' },
+  { id: 'lab', label: 'Under the hood', short: 'AI', icon: Cpu, title: 'Under the hood: hybrid AI' },
+];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<Tab>('diary');
+  const [activeTab, setActiveTab] = useState<Tab>('farm');
   const [regionId, setRegionId] = useState<RegionId>('global_gap');
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -86,88 +97,176 @@ export function App() {
    * Automatic Dead-Zone -> Online Cloud Escalation processor:
    * Resolves queued ambiguous/tank-mix notes via Cloud Gemini when signal returns.
    */
+  const processingQueueRef = useRef(false);
+  const productsRef = useRef(products);
+  productsRef.current = products;
+
+  const updateQueue = useCallback(
+    (fn: (q: QueuedEscalationItem[]) => QueuedEscalationItem[]) => {
+      const next = fn(loadEscalationQueue());
+      saveEscalationQueue(next);
+      setEscalationQueue(next);
+    },
+    []
+  );
+
+  /**
+   * Dead-zone -> online escalation: when signal returns, each queued note is sent to
+   * Cloud Gemini (ONLY_IN_CLOUD) to be split into separate entries. The results wait
+   * for the grower to confirm; nothing is written to the diary automatically.
+   */
   const processOfflineEscalationQueue = useCallback(async () => {
-    const current = loadEscalationQueue();
-    const pending = current.filter((q) => q.status === 'queued_offline');
-    if (pending.length === 0 || !navigator.onLine) return;
+    if (processingQueueRef.current || !navigator.onLine) return;
+    const pending = loadEscalationQueue().filter((q) => q.status === 'queued_offline');
+    if (pending.length === 0) return;
 
-    let resolvedCount = 0;
-    const updatedQueue = [...current];
-
-    for (const item of pending) {
-      const parsed = await parseSprayEntryHybrid(item.rawInput, products, {
-        forceCloud: true,
-      });
-
-      const allItems = [
-        {
-          productText: parsed.productText,
-          matchedProductId: parsed.matchedProductId,
-          crop: parsed.crop,
-          plot: parsed.plot,
-          sprayDate: parsed.sprayDate,
-        },
-        ...(parsed.additionalItems ?? []),
-      ];
-
-      for (let i = 0; i < allItems.length; i++) {
-        const entry = allItems[i];
-        const prod = products.find((p) => p.id === entry.matchedProductId);
-        if (!prod || entry.crop === 'unknown') continue;
-        const createdAt = new Date().toISOString();
-        const math = computeSafetyIntervals(prod, entry.crop, entry.sprayDate);
-        const integrityHash = await computeRecordIntegrityHash({
-          productId: prod.id,
-          crop: entry.crop,
-          plot: entry.plot,
-          sprayDate: entry.sprayDate,
-          safeHarvestDate: math.safeHarvestDate,
-          createdAt,
+    processingQueueRef.current = true;
+    let audited = 0;
+    let entries = 0;
+    let failed = 0;
+    try {
+      for (const item of pending) {
+        const parsed = await parseSprayEntryHybrid(item.rawInput, productsRef.current, {
+          forceCloud: true,
         });
-        await handleSaveRecord({
-          id: `cloud-audit-${Date.now()}-${i}`,
-          rawInput: item.rawInput,
-          productId: prod.id,
-          productName: `${prod.commonBrands[0]} (${prod.id})`,
-          activeIngredient: prod.activeIngredient,
-          crop: entry.crop,
-          plot: entry.plot,
-          sprayDate: entry.sprayDate,
-          phiDays: math.phiDays,
-          reiHours: math.reiHours,
-          safeHarvestDate: math.safeHarvestDate,
-          safeReentryIso: math.safeReentryIso,
-          markets: prod.markets,
-          restrictedWarning: prod.restrictedWarning,
-          confirmedByFarmer: true,
-          integrityHash,
-          syncStatus: 'synced',
-          inferenceRoute: parsed.telemetry.route,
-          createdAt,
-        });
-        resolvedCount++;
+        // Only accept a real cloud answer. A local fallback is not an audit.
+        if (parsed.telemetry.route !== 'CLOUD_FIREBASE') {
+          failed++;
+          continue;
+        }
+        let allItems = [
+          {
+            productText: parsed.productText,
+            matchedProductId: parsed.matchedProductId,
+            crop: parsed.crop,
+            plot: parsed.plot,
+            sprayDate: parsed.sprayDate,
+          },
+          ...(parsed.additionalItems ?? []),
+        ];
+        let labelNote = item.labelNote;
+        if (item.labelPhoto) {
+          const scan = await readProductLabelBase64(item.labelPhoto, productsRef.current);
+          if (scan.error) {
+            // Same rule as the note: no real answer, so it stays queued and retries.
+            failed++;
+            continue;
+          }
+          const applied = applyLabelToEntries(allItems, scan.match, scan.reading);
+          allItems = applied.entries;
+          labelNote = applied.note;
+        }
+        audited++;
+        entries += allItems.length;
+        updateQueue((q) =>
+          q.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  status: 'awaiting_review',
+                  resolvedItems: allItems,
+                  resolvedAt: new Date().toISOString(),
+                  // Read once; drop the photo so it doesn't fill the phone's storage.
+                  labelPhoto: undefined,
+                  labelNote,
+                }
+              : x
+          )
+        );
       }
-
-      const idx = updatedQueue.findIndex((q) => q.id === item.id);
-      if (idx !== -1) {
-        updatedQueue[idx] = {
-          ...updatedQueue[idx],
-          status: 'resolved',
-          resolvedItems: allItems,
-          resolvedAt: new Date().toISOString(),
-        };
-      }
+    } finally {
+      processingQueueRef.current = false;
     }
 
-    saveEscalationQueue(updatedQueue);
-    setEscalationQueue(updatedQueue);
-    if (resolvedCount > 0) {
+    if (audited > 0) {
       setSyncBanner(
-        `Signal restored — Cloud Gemini audited & split ${pending.length} queued offline note(s) into ${resolvedCount} verified plot record(s).`
+        `Signal restored: Cloud Gemini split ${audited} offline note(s) into ${entries} entr${entries === 1 ? 'y' : 'ies'}. Review and confirm them below.`
+      );
+    } else if (failed > 0) {
+      setSyncBanner(
+        `Back online, but Cloud Gemini could not be reached. ${failed} note(s) stay queued and will retry.`
       );
     }
-  }, [handleSaveRecord, products]);
+  }, [updateQueue]);
 
+  async function handleConfirmQueuedEntry(queueId: string, index: number) {
+    const item = loadEscalationQueue().find((q) => q.id === queueId);
+    const entry = item?.resolvedItems?.[index];
+    if (!item || !entry) return;
+    const prod = products.find((p) => p.id === entry.matchedProductId);
+    if (!prod || entry.crop === 'unknown') return;
+
+    const createdAt = new Date().toISOString();
+    const math = computeSafetyIntervals(prod, entry.crop, entry.sprayDate);
+    const integrityHash = await computeRecordIntegrityHash({
+      productId: prod.id,
+      crop: entry.crop,
+      plot: entry.plot,
+      sprayDate: entry.sprayDate,
+      safeHarvestDate: math.safeHarvestDate,
+      createdAt,
+    });
+    await handleSaveRecord({
+      id: `cloud-audit-${Date.now()}-${index}`,
+      rawInput: item.rawInput,
+      productId: prod.id,
+      productName: `${prod.commonBrands[0]} (${prod.id})`,
+      activeIngredient: prod.activeIngredient,
+      crop: entry.crop,
+      plot: entry.plot,
+      sprayDate: entry.sprayDate,
+      phiDays: math.phiDays,
+      reiHours: math.reiHours,
+      safeHarvestDate: math.safeHarvestDate,
+      safeReentryIso: math.safeReentryIso,
+      markets: prod.markets,
+      restrictedWarning: prod.restrictedWarning,
+      confirmedByFarmer: true,
+      integrityHash,
+      syncStatus: 'pending_sync', // persistSprayRecord sets the real value
+      inferenceRoute: 'CLOUD_FIREBASE',
+      createdAt,
+    });
+    removeQueuedEntry(queueId, index, true);
+  }
+
+  function removeQueuedEntry(queueId: string, index: number, confirmed: boolean) {
+    updateQueue((q) =>
+      q.map((x) => {
+        if (x.id !== queueId) return x;
+        const rest = (x.resolvedItems ?? []).filter((_, i) => i !== index);
+        return {
+          ...x,
+          resolvedItems: rest,
+          confirmedCount: (x.confirmedCount ?? 0) + (confirmed ? 1 : 0),
+          status: rest.length === 0 ? 'resolved' : x.status,
+        };
+      })
+    );
+  }
+
+  // Load once on start-up.
+  useEffect(() => {
+    void detectChromeNano().then(setNanoCap);
+    // Merge rather than replace: the farmer may have logged a spray or loaded sample plots
+    // before this (network) read finished, and those must not vanish.
+    void fetchAllRecords().then((fetched) =>
+      setRecords((prev) => {
+        if (prev.length === 0) return fetched;
+        const byId = new Map(fetched.map((r) => [r.id, r]));
+        for (const r of prev) byId.set(r.id, r);
+        const merged = [...byId.values()].sort((a, b) => b.sprayDate.localeCompare(a.sprayDate));
+        saveLocalRecords(merged);
+        return merged;
+      })
+    );
+    void syncRemoteConfigProducts().then((res) => {
+      setProducts(res.products);
+      setProductSource(res.source);
+    });
+  }, []);
+
+  // Track connectivity; process the queue when signal returns (and on start-up if online).
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
@@ -176,14 +275,7 @@ export function App() {
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-
-    void detectChromeNano().then(setNanoCap);
-    void fetchAllRecords().then(setRecords);
-    void syncRemoteConfigProducts().then((res) => {
-      setProducts(res.products);
-      setProductSource(res.source);
-    });
-
+    void processOfflineEscalationQueue();
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
@@ -204,9 +296,9 @@ export function App() {
   }
 
   function handleQueueOfflineEscalation(item: QueuedEscalationItem) {
-    const next = [item, ...escalationQueue];
-    saveEscalationQueue(next);
-    setEscalationQueue(next);
+    updateQueue((q) => [item, ...q]);
+    // If there is signal already, audit straight away.
+    if (navigator.onLine) void processOfflineEscalationQueue();
   }
 
   async function handleDeleteRecord(id: string) {
@@ -220,232 +312,237 @@ export function App() {
     setRecords(demo);
   }
 
+  const reviewCount = escalationQueue
+    .filter((q) => q.status === 'awaiting_review')
+    .reduce((n, q) => n + (q.resolvedItems?.length ?? 0), 0);
+  const queuedCount = escalationQueue.filter((q) => q.status === 'queued_offline').length;
+  const logBadge = reviewCount + queuedCount;
+
+  const engine: { kind: 'nano' | 'cloud' | 'rules'; long: string; short: string; icon: LucideIcon } =
+    nanoCap.status === 'available'
+      ? { kind: 'nano', long: 'On-device AI · Gemini Nano', short: 'On-device', icon: Cpu }
+      : firebaseRt.configured && isOnline
+        ? { kind: 'cloud', long: 'Cloud AI · Gemini', short: 'Cloud', icon: Cloud }
+        : { kind: 'rules', long: 'Offline rules engine', short: 'Rules', icon: ShieldCheck };
+  const EngineIcon = engine.icon;
+  const canDownloadNano =
+    nanoCap.status === 'downloadable' || nanoCap.status === 'downloading' || downloadingNano;
+
+  const current = NAV.find((n) => n.id === activeTab)!;
+
+  function go(tab: Tab) {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   return (
-    <div className="app-shell">
-      <header className="app-header no-print">
+    <div className="app">
+      <aside className="sidebar no-print">
         <div className="brand">
-          <div className="brand-icon">
-            <Sprout size={22} />
-          </div>
+          <BrandMark />
           <div>
-            <h1>Haven</h1>
-            <p>Global Offline Spray Diary, PHI &amp; Export MRL Compliance</p>
+            <div className="brand-name">Haven</div>
+            <div className="brand-sub">Spray diary &amp; harvest safety</div>
           </div>
         </div>
 
-        <div className="status-pills">
-          <label className="region-pill" title="Switch regional brand aliases & market compliance pack">
-            <Globe size={13} />
-            <select
-              value={regionId}
-              onChange={(e) => setRegionId(e.target.value as RegionId)}
-              aria-label="Regional market standard"
-            >
-              {REGION_LIST.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <nav className="nav" aria-label="Main">
+          {NAV.slice(0, 4).map((n) => {
+            const Icon = n.icon;
+            return (
+              <button
+                key={n.id}
+                type="button"
+                className={`nav-item ${activeTab === n.id ? 'active' : ''}`}
+                onClick={() => go(n.id)}
+                aria-current={activeTab === n.id ? 'page' : undefined}
+              >
+                <Icon size={18} />
+                {n.label}
+                {n.id === 'log' && logBadge > 0 && <span className="nav-count">{logBadge}</span>}
+              </button>
+            );
+          })}
+          <span className="eyebrow nav-section">For judges &amp; builders</span>
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'lab' ? 'active' : ''}`}
+            onClick={() => go('lab')}
+            aria-current={activeTab === 'lab' ? 'page' : undefined}
+          >
+            <Cpu size={18} />
+            Under the hood
+          </button>
+        </nav>
 
-          <span className={`env-pill ${isOnline ? 'pill-online' : 'pill-offline'}`}>
-            {isOnline ? <Wifi size={13} /> : <WifiOff size={13} />}
-            {isOnline ? 'Online' : 'Offline Mode'}
+        <div className="sidebar-foot">
+          <span>
+            <strong>Records only.</strong> Haven never tells you what to spray or how much. Safe
+            dates come from label intervals, worked out by plain code.
           </span>
+        </div>
+      </aside>
 
-          {nanoCap.status === 'downloadable' || nanoCap.status === 'downloading' || downloadingNano ? (
-            <button
-              type="button"
-              className="env-pill pill-nano-download"
-              disabled={downloadingNano}
-              onClick={() => void handleDownloadNano()}
-              title="Click to download and activate Chrome's built-in Gemini Nano model"
-            >
-              <Download size={13} />
-              {downloadingNano
-                ? `Downloading Nano${nanoProgress !== null ? ` (${nanoProgress}%)` : '...'}`
-                : 'Click to Download Gemini Nano'}
-            </button>
-          ) : (
+      <div className="main">
+        <header className="topbar no-print">
+          <div className="topbar-brand">
+            <BrandMark />
+            <span className="brand-name">Haven</span>
+          </div>
+          <span className="topbar-title">{current.title}</span>
+
+          <div className="topbar-chips">
+            <label className="region-select" title={activeRegion.regulatoryNote}>
+              <Globe size={14} />
+              <span className="sr-only">Market standard</span>
+              <select
+                value={regionId}
+                onChange={(e) => setRegionId(e.target.value as RegionId)}
+              >
+                {REGION_LIST.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.shortBadge}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <span
-              className={`env-pill ${
-                nanoCap.status === 'available' ? 'pill-nano-ready' : 'pill-nano-off'
-              }`}
-              title="Chrome Built-in Gemini Nano status"
+              className={`status-chip ${isOnline ? 'is-online' : 'is-offline'}`}
+              role="status"
             >
-              <Cpu size={13} />
-              {nanoCap.status === 'available'
-                ? `Gemini Nano Ready (${nanoCap.apiVariant})`
-                : 'Nano Unavailable (Fallback)'}
+              <span className="status-dot" />
+              {isOnline ? 'Online' : 'Offline'}
             </span>
+
+            {canDownloadNano ? (
+              <button
+                type="button"
+                className="status-chip engine-download"
+                disabled={downloadingNano}
+                onClick={() => void handleDownloadNano()}
+                title="Download Chrome's built-in Gemini Nano so Haven can run AI on this device, offline"
+              >
+                <Download size={14} />
+                <span className="chip-label-long">
+                  {downloadingNano
+                    ? `Downloading Nano${nanoProgress !== null ? ` ${nanoProgress}%` : '…'}`
+                    : 'Get on-device AI'}
+                </span>
+                <span className="chip-label-short">
+                  {downloadingNano && nanoProgress !== null ? `${nanoProgress}%` : 'Nano'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`status-chip engine-${engine.kind}`}
+                onClick={() => go('lab')}
+                title="Which AI engine is handling your notes. Click for details."
+              >
+                <EngineIcon size={14} />
+                <span className="chip-label-long">{engine.long}</span>
+                <span className="chip-label-short">{engine.short}</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="content">
+          {syncBanner && (
+            <div className="banner no-print" role="status">
+              <CheckCircle2 size={18} />
+              <span>{syncBanner}</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm btn-icon"
+                onClick={() => setSyncBanner(null)}
+                aria-label="Dismiss"
+              >
+                <X size={16} />
+              </button>
+            </div>
           )}
 
-          <span
-            className={`env-pill ${firebaseRt.configured ? 'pill-fb-on' : 'pill-fb-demo'}`}
-            title="Firebase AI Logic + Firestore + Remote Config"
-          >
-            <Database size={13} />
-            {firebaseRt.configured ? 'Firebase Connected' : 'Local Demo Mode'}
-          </span>
-        </div>
-      </header>
-
-      <HybridTelemetryBar
-        queue={escalationQueue}
-        isOnline={isOnline}
-        onProcessQueue={processOfflineEscalationQueue}
-      />
-
-      {syncBanner && (
-        <div className="sync-banner no-print">
-          <CheckCircle2 size={16} />
-          <span>{syncBanner}</span>
-          <button type="button" onClick={() => setSyncBanner(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <nav className="tab-nav no-print">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'diary' ? 'active' : ''}`}
-          onClick={() => setActiveTab('diary')}
-        >
-          <BookOpen size={16} />
-          Grower Diary
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'coop' ? 'active' : ''}`}
-          onClick={() => setActiveTab('coop')}
-        >
-          <Users size={16} />
-          Coop / Packhouse Gate
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'report' ? 'active' : ''}`}
-          onClick={() => setActiveTab('report')}
-        >
-          <FileCheck2 size={16} />
-          QR Harvest Passport
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'benchmark' ? 'active' : ''}`}
-          onClick={() => setActiveTab('benchmark')}
-        >
-          <FlaskConical size={16} />
-          Global 25-Test Harness
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'products' ? 'active' : ''}`}
-          onClick={() => setActiveTab('products')}
-        >
-          <Database size={16} />
-          PHI &amp; MRL Table ({products.length})
-        </button>
-      </nav>
-
-      <main className="app-main">
-        {activeTab === 'diary' && (
-          <div className="diary-layout">
-            <SprayLogger
-              products={products}
-              region={activeRegion}
-              isOnline={isOnline}
-              onSaveRecord={handleSaveRecord}
-              onQueueOfflineEscalation={handleQueueOfflineEscalation}
-            />
-            <PlotDashboard
+          {activeTab === 'farm' && (
+            <FarmHome
               records={records}
-              onDeleteRecord={handleDeleteRecord}
+              reviewCount={reviewCount}
+              onLog={() => go('log')}
+              onReview={() => go('log')}
               onLoadDemoData={handleLoadDemoData}
+              onDeleteRecord={handleDeleteRecord}
             />
-          </div>
-        )}
+          )}
 
-        {activeTab === 'coop' && <CoopHub userRecords={records} />}
-
-        {activeTab === 'report' && (
-          <BuyerReport records={records} region={activeRegion} isOnline={isOnline} />
-        )}
-
-        {activeTab === 'benchmark' && <TestHarness products={products} />}
-
-        {activeTab === 'products' && (
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h2>Global Active Ingredient PHI, REI &amp; MRL Table ({products.length} Products)</h2>
-                <p className="muted">
-                  Active Pack: <strong>{activeRegion.standardName}</strong> • Source:{' '}
-                  <strong>
-                    {productSource === 'remote_config'
-                      ? 'Firebase Remote Config (Live)'
-                      : 'Bundled Offline Reference'}
-                  </strong>
-                  . Records only—never recommends chemicals or dosages.
-                </p>
+          {activeTab === 'log' && (
+            <>
+              <div className="page-head">
+                <div>
+                  <h1>Log a spray</h1>
+                  <p>
+                    Say or type what you sprayed, in your own words. Haven fills in the details,
+                    you check them, and the safe-to-harvest date comes straight from the label.
+                  </p>
+                </div>
               </div>
-            </div>
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Global &amp; Regional Trade Brands</th>
-                    <th>Active Ingredient</th>
-                    <th>WHO</th>
-                    <th>PHI / REI</th>
-                    <th>Destination MRLs</th>
-                    <th>Crop-Specific PHIs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {products.map((p) => (
-                    <tr key={p.id}>
-                      <td>
-                        <strong>{p.commonBrands.join(', ')}</strong>
-                        <div className="muted-sm">{p.category}</div>
-                      </td>
-                      <td>{p.activeIngredient}</td>
-                      <td>
-                        <span className={`who-pill who-${p.whoClass.toLowerCase()}`}>
-                          {p.whoClass}
-                        </span>
-                      </td>
-                      <td>
-                        <strong>{p.defaultPhiDays}d</strong> / {p.reiHours}h
-                      </td>
-                      <td>
-                        <div className="market-badges">
-                          <span className={`mrl-chip ${p.markets.euExportAllowed ? 'mrl-ok' : 'mrl-hold'}`}>
-                            {p.markets.euExportAllowed ? 'EU OK' : 'EU Hold'}
-                          </span>
-                          <span className={`mrl-chip ${p.markets.usEpaAllowed ? 'mrl-ok' : 'mrl-hold'}`}>
-                            {p.markets.usEpaAllowed ? 'US OK' : 'US Hold'}
-                          </span>
-                          {p.markets.omriOrganic && (
-                            <span className="mrl-chip mrl-organic">OMRI</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="muted-sm">
-                        {Object.entries(p.cropPhiDays)
-                          .map(([c, d]) => `${c}: ${d}d`)
-                          .join(' • ')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-      </main>
+              <ReviewQueue
+                queue={escalationQueue}
+                products={products}
+                onConfirm={handleConfirmQueuedEntry}
+                onDiscard={(id, idx) => removeQueuedEntry(id, idx, false)}
+              />
+              <SprayLogger
+                products={products}
+                region={activeRegion}
+                isOnline={isOnline}
+                queuedCount={queuedCount}
+                onSaveRecord={handleSaveRecord}
+                onSaved={() => go('farm')}
+                onQueueOfflineEscalation={handleQueueOfflineEscalation}
+              />
+            </>
+          )}
+
+          {activeTab === 'coop' && <CoopHub userRecords={records} />}
+
+          {activeTab === 'passport' && (
+            <BuyerReport records={records} region={activeRegion} isOnline={isOnline} />
+          )}
+
+          {activeTab === 'lab' && (
+            <UnderTheHood
+              products={products}
+              productSource={productSource}
+              region={activeRegion}
+              nanoCap={nanoCap}
+              firebaseConfigured={firebaseRt.configured}
+              isOnline={isOnline}
+              queue={escalationQueue}
+              onProcessQueue={processOfflineEscalationQueue}
+            />
+          )}
+        </main>
+      </div>
+
+      <nav className="bottom-nav no-print" aria-label="Main">
+        {NAV.map((n) => {
+          const Icon = n.icon;
+          return (
+            <button
+              key={n.id}
+              type="button"
+              className={`bottom-nav-item ${activeTab === n.id ? 'active' : ''}`}
+              onClick={() => go(n.id)}
+              aria-current={activeTab === n.id ? 'page' : undefined}
+            >
+              <Icon size={20} />
+              {n.short}
+              {n.id === 'log' && logBadge > 0 && <span className="nav-dot">{logBadge}</span>}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

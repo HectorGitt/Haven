@@ -1,0 +1,323 @@
+import { useEffect, useState } from 'react';
+import {
+  Cpu,
+  Cloud,
+  ShieldCheck,
+  Activity,
+  RefreshCw,
+  Database,
+  CheckCircle2,
+  XCircle,
+  Inbox,
+} from 'lucide-react';
+import {
+  getTelemetrySnapshot,
+  subscribeTelemetry,
+  type TelemetrySnapshot,
+} from '../services/telemetry';
+import { getFirebaseRuntime } from '../services/firebase';
+import type { NanoCapabilities } from '../services/hybridAi';
+import type { ProductEntry, QueuedEscalationItem, RegionPack } from '../types';
+import { TestHarness } from './TestHarness';
+
+interface Props {
+  products: ProductEntry[];
+  productSource: 'remote_config' | 'bundled_default';
+  region: RegionPack;
+  nanoCap: NanoCapabilities;
+  firebaseConfigured: boolean;
+  isOnline: boolean;
+  queue: QueuedEscalationItem[];
+  onProcessQueue: () => Promise<void>;
+}
+
+function Check({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
+  return (
+    <li className="review-item" style={{ background: 'var(--surface)' }}>
+      <div className="review-fields">
+        <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {ok ? (
+            <CheckCircle2 size={16} className="text-safe" />
+          ) : (
+            <XCircle size={16} className="text-wait" />
+          )}
+          {label}
+        </strong>
+        <span>{detail}</span>
+      </div>
+    </li>
+  );
+}
+
+export function UnderTheHood({
+  products,
+  productSource,
+  region,
+  nanoCap,
+  firebaseConfigured,
+  isOnline,
+  queue,
+  onProcessQueue,
+}: Props) {
+  const [snap, setSnap] = useState<TelemetrySnapshot>(() => getTelemetrySnapshot());
+  const [syncing, setSyncing] = useState(false);
+  useEffect(() => subscribeTelemetry(setSnap), []);
+
+  const rt = getFirebaseRuntime();
+  const queued = queue.filter((q) => q.status === 'queued_offline');
+  const reviewing = queue.filter((q) => q.status === 'awaiting_review');
+  const done = queue.filter((q) => q.status === 'resolved');
+
+  async function runQueue() {
+    setSyncing(true);
+    try {
+      await onProcessQueue();
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Under the hood</h1>
+          <p>
+            How Haven splits the work between Gemini Nano on this device and Gemini in the cloud,
+            both through the Firebase AI Logic hybrid SDK. The safety dates never come from AI.
+          </p>
+        </div>
+      </div>
+
+      <div className="route-legend">
+        <div className="route-card nano">
+          <h3>
+            <Cpu size={16} /> On-device
+          </h3>
+          <p>
+            Short field notes and diary questions. <code>PREFER_ON_DEVICE</code> with a JSON{' '}
+            <code>responseConstraint</code>. Free, private, works with no signal.
+          </p>
+          <span className="count">{snap.onDeviceCount}</span>
+          <span className="small muted">
+            calls{snap.avgOnDeviceMs > 0 ? ` · ${snap.avgOnDeviceMs} ms avg` : ''}
+          </span>
+        </div>
+        <div className="route-card cloud">
+          <h3>
+            <Cloud size={16} /> Cloud
+          </h3>
+          <p>
+            Mixed tank notes, unknown products and buyer summaries. <code>ONLY_IN_CLOUD</code> with a{' '}
+            <code>Schema.object</code> response schema.
+          </p>
+          <span className="count">{snap.cloudCount}</span>
+          <span className="small muted">
+            calls{snap.avgCloudMs > 0 ? ` · ${snap.avgCloudMs} ms avg` : ''}
+          </span>
+        </div>
+        <div className="route-card rules">
+          <h3>
+            <ShieldCheck size={16} /> Offline rules
+          </h3>
+          <p>
+            When no model is available at all, plain matching rules still read the note, so the
+            diary never stops working.
+          </p>
+          <span className="count">{snap.fallbackCount}</span>
+          <span className="small muted">calls</span>
+        </div>
+      </div>
+
+      <div className="log-layout">
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2 className="card-title">
+                <Activity size={18} /> Live call log
+              </h2>
+              <p className="card-sub">
+                Every AI call this session: which engine answered, the mode requested, the time
+                taken and the raw structured output.
+              </p>
+            </div>
+          </div>
+          {snap.events.length === 0 ? (
+            <div className="empty">
+              <span className="empty-art">
+                <Activity size={24} />
+              </span>
+              <p>No calls yet. Log a spray, ask your diary, or run the benchmark below.</p>
+            </div>
+          ) : (
+            <div className="event-list">
+              {snap.events.map((ev, idx) => (
+                <div key={`${ev.timestamp}-${idx}`} className="event">
+                  <div className="event-head">
+                    <strong>{ev.modelLabel}</strong>
+                    <code>{ev.inferenceModeUsed}</code>
+                    <span className="muted">{ev.latencyMs} ms</span>
+                    <span className="muted small">
+                      {new Date(ev.timestamp).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <p className="event-reason">{ev.reason}</p>
+                  {ev.rawJsonPreview && <pre className="event-json">{ev.rawJsonPreview}</pre>}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <section className="card">
+            <h2 className="card-title" style={{ marginBottom: 12 }}>
+              Engine check
+            </h2>
+            <ul className="review-items">
+              <Check
+                ok={nanoCap.status === 'available'}
+                label="Gemini Nano on this device"
+                detail={
+                  nanoCap.status === 'available'
+                    ? `Ready (${nanoCap.apiVariant})`
+                    : nanoCap.status === 'downloadable' || nanoCap.status === 'downloading'
+                      ? 'Supported. Use "Get on-device AI" in the top bar to download it.'
+                      : 'Not available in this browser. Haven falls back to the cloud or offline rules.'
+                }
+              />
+              <Check
+                ok={firebaseConfigured}
+                label="Firebase AI Logic, App Check, Firestore"
+                detail={
+                  firebaseConfigured
+                    ? `Connected · cloud model ${rt.cloudModelName}`
+                    : 'Not configured in this build (local demo mode).'
+                }
+              />
+              <Check
+                ok={productSource === 'remote_config'}
+                label="Label table from Remote Config"
+                detail={
+                  productSource === 'remote_config'
+                    ? `${products.length} products, updated over the air`
+                    : `${products.length} products bundled with the app (used offline)`
+                }
+              />
+              <Check
+                ok={isOnline}
+                label="Network"
+                detail={isOnline ? 'Online' : 'Offline. On-device and rules paths only.'}
+              />
+            </ul>
+          </section>
+
+          <section className="card">
+            <div className="card-head" style={{ marginBottom: 12 }}>
+              <div>
+                <h2 className="card-title">
+                  <Inbox size={18} /> Offline queue
+                </h2>
+                <p className="card-sub">Notes saved with no signal, waiting for Cloud Gemini.</p>
+              </div>
+              {queued.length > 0 && isOnline && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={syncing}
+                  onClick={() => void runQueue()}
+                >
+                  <RefreshCw size={14} />
+                  {syncing ? 'Sending…' : 'Send now'}
+                </button>
+              )}
+            </div>
+            <div className="stat-grid">
+              <div className="stat">
+                <span>Waiting for signal</span>
+                <strong className={queued.length ? 'text-wait' : ''}>{queued.length}</strong>
+              </div>
+              <div className="stat">
+                <span>Needs your check</span>
+                <strong className={reviewing.length ? 'text-wait' : ''}>{reviewing.length}</strong>
+              </div>
+              <div className="stat">
+                <span>Done</span>
+                <strong>{done.length}</strong>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <TestHarness products={products} />
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">
+              <Database size={18} /> Label table ({products.length} products)
+            </h2>
+            <p className="card-sub">
+              Waiting periods and re-entry times taken from product labels. This table, not the AI,
+              sets every safe date. Pack: {region.standardName}.
+            </p>
+          </div>
+          <span className="badge badge-neutral">
+            {productSource === 'remote_config' ? 'Live from Remote Config' : 'Bundled offline copy'}
+          </span>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Active ingredient</th>
+                <th>WHO class</th>
+                <th>Wait / re-entry</th>
+                <th>Export</th>
+                <th>Crop-specific waits</th>
+              </tr>
+            </thead>
+            <tbody>
+              {products.map((p) => (
+                <tr key={p.id}>
+                  <td>
+                    <strong>{p.commonBrands.slice(0, 3).join(', ')}</strong>
+                    <span className="sub">{p.category}</span>
+                  </td>
+                  <td>{p.activeIngredient}</td>
+                  <td>
+                    <span className={`who who-${p.whoClass.toLowerCase()}`}>{p.whoClass}</span>
+                  </td>
+                  <td>
+                    <strong>{p.defaultPhiDays} d</strong> / {p.reiHours} h
+                  </td>
+                  <td>
+                    <span className={`badge ${p.markets.euExportAllowed ? 'badge-safe' : 'badge-restricted'}`}>
+                      EU {p.markets.euExportAllowed ? '✓' : '✗'}
+                    </span>{' '}
+                    <span className={`badge ${p.markets.usEpaAllowed ? 'badge-safe' : 'badge-restricted'}`}>
+                      US {p.markets.usEpaAllowed ? '✓' : '✗'}
+                    </span>
+                    {p.markets.omriOrganic && (
+                      <>
+                        {' '}
+                        <span className="badge badge-organic">Organic</span>
+                      </>
+                    )}
+                  </td>
+                  <td className="small muted">
+                    {Object.entries(p.cropPhiDays)
+                      .map(([c, d]) => `${c} ${d} d`)
+                      .join(' · ')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}

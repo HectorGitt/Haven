@@ -88,21 +88,19 @@ export function matchProductFromTable(
   const byId = products.find((p) => p.id === q);
   if (byId) return byId;
 
+  const mentioned = findMentionedProducts(q, products);
+  if (mentioned.length > 0) return mentioned[0];
+
   for (const p of products) {
-    const candidates = [
-      p.id,
-      p.activeIngredient.toLowerCase(),
-      ...p.commonBrands.map((b) => b.toLowerCase()),
-      ...p.aliases.map((a) => a.toLowerCase()),
-    ];
-    if (candidates.some((c) => c === q || q.includes(c) || (q.length >= 4 && c.includes(q)))) {
-      return p;
-    }
+    // The text is a fragment of one product name ("ridomil" for "ridomil gold").
+    if (q.length >= 4 && productTerms(p).some((c) => containsWord(c, q))) return p;
   }
 
-  const tokens = q.split(/[\s,/-]+/).filter((t) => t.length >= 4);
+  // Typo tolerance. Short words get none, so ordinary words ("shed", "from") can never
+  // drift onto a product: a wrong product here would mean a wrong safe-harvest date.
+  const tokens = q.split(/[\s,/.;:!?()-]+/).filter((t) => t.length >= 4);
   let bestProduct: ProductEntry | null = null;
-  let bestDistance = 3;
+  let bestDistance = Infinity;
 
   for (const p of products) {
     const candidates = [
@@ -112,9 +110,11 @@ export function matchProductFromTable(
     for (const token of tokens) {
       for (const cand of candidates) {
         const candWord = cand.split(' ')[0];
-        if (Math.abs(token.length - candWord.length) > 2) continue;
+        if (candWord.length < 5) continue;
+        const maxDist = candWord.length >= 7 ? 2 : 1;
+        if (Math.abs(token.length - candWord.length) > maxDist) continue;
         const dist = levenshtein(token, candWord);
-        if (dist < bestDistance) {
+        if (dist <= maxDist && dist < bestDistance) {
           bestDistance = dist;
           bestProduct = p;
         }
@@ -123,6 +123,46 @@ export function matchProductFromTable(
   }
 
   return bestProduct;
+}
+
+function productTerms(p: ProductEntry): string[] {
+  return [
+    p.id,
+    p.activeIngredient.toLowerCase(),
+    ...p.commonBrands.map((b) => b.toLowerCase()),
+    ...p.aliases.map((a) => a.toLowerCase()),
+  ];
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** True when `term` appears in `text` as whole word(s), not inside another word. */
+function containsWord(text: string, term: string): boolean {
+  if (!term) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+}
+
+/**
+ * Products named in the text by id, ingredient, brand or alias as whole words,
+ * ordered by where they are first mentioned.
+ */
+export function findMentionedProducts(text: string, products: ProductEntry[]): ProductEntry[] {
+  const lower = text.toLowerCase();
+  const hits: { p: ProductEntry; at: number }[] = [];
+  for (const p of products) {
+    let first = Infinity;
+    for (const term of productTerms(p)) {
+      const m = new RegExp(
+        `(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`,
+        'iu'
+      ).exec(lower);
+      if (m && m.index < first) first = m.index;
+    }
+    if (first !== Infinity) hits.push({ p, at: first });
+  }
+  return hits.sort((a, b) => a.at - b.at).map((h) => h.p);
 }
 
 export function formatIsoDate(d: Date): string {

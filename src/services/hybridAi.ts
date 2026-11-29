@@ -6,7 +6,9 @@ import {
 } from 'firebase/ai';
 import { getFirebaseRuntime } from './firebase';
 import { recordTelemetryEvent } from './telemetry';
+import { mapModelOutput, parseNoteWithRules } from '../engine/extraction';
 import {
+  findMentionedProducts,
   formatIsoDate,
   matchProductFromTable,
   normalizeCropName,
@@ -41,39 +43,19 @@ interface ChromeLanguageModelGlobal {
  * for guaranteed valid JSON output from Gemini Nano on-device.
  */
 const NANO_JSON_SCHEMA = {
+  // Deliberately small. On a CPU-only laptop Nano spends most of its time writing tokens,
+  // and the fields we dropped were the ones it got wrong: it copied the main spray into
+  // additionalItems, always said "high" confidence and wrote filler ambiguity notes.
+  // Code now does language, dates and expiry; splitting multi-product notes is the cloud's job.
   type: 'object',
   properties: {
-    detectedLanguage: { type: 'string' },
     productText: { type: 'string' },
     crop: { type: 'string' },
     plot: { type: 'string' },
     sprayDate: { type: 'string' },
-    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     multipleProductsOrAmbiguous: { type: 'boolean' },
-    expiryFlagged: { type: 'boolean' },
-    ambiguityNote: { type: 'string' },
-    additionalItems: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          productText: { type: 'string' },
-          crop: { type: 'string' },
-          plot: { type: 'string' },
-          sprayDate: { type: 'string' },
-        },
-        required: ['productText', 'crop', 'plot', 'sprayDate'],
-      },
-    },
   },
-  required: [
-    'productText',
-    'crop',
-    'plot',
-    'sprayDate',
-    'confidence',
-    'multipleProductsOrAmbiguous',
-  ],
+  required: ['productText', 'crop', 'plot', 'sprayDate', 'multipleProductsOrAmbiguous'],
 };
 
 /**
@@ -245,158 +227,6 @@ function safeParseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-function deterministicParseFallback(
-  input: string,
-  products: ProductEntry[],
-  today: Date
-): {
-  detectedLanguage: string;
-  productText: string;
-  matchedProductId: string | null;
-  crop: string;
-  plot: string;
-  sprayDate: string;
-  additionalItems?: ExtractedSprayItem[];
-  expiryFlagged: boolean;
-  confidence: 'high' | 'medium' | 'low';
-  needsCloudEscalation: boolean;
-  ambiguityNote?: string;
-} {
-  const lower = input.toLowerCase();
-
-  let detectedLanguage = 'en';
-  if (/\b(ayer|apliqué|aplicamos|lote|tomates|uvas|fresas|hace)\b/.test(lower)) {
-    detectedLanguage = 'es';
-  } else if (/\b(hier|pulvérisé|parcelle|aujourd'hui)\b/.test(lower)) {
-    detectedLanguage = 'fr';
-  } else if (/\b(ontem|apliquei|talhão)\b/.test(lower)) {
-    detectedLanguage = 'pt';
-  }
-
-  const matchedProducts: ProductEntry[] = [];
-  for (const p of products) {
-    const terms = [p.id, ...p.aliases, ...p.commonBrands.map((b) => b.toLowerCase())];
-    if (terms.some((t) => lower.includes(t.toLowerCase()))) {
-      matchedProducts.push(p);
-    }
-  }
-
-  let primaryProduct: ProductEntry | null = matchedProducts[0] ?? null;
-  if (!primaryProduct) {
-    primaryProduct = matchProductFromTable(input, products);
-  }
-
-  const cropKeywords = [
-    'bell peppers',
-    'bell pepper',
-    'chili peppers',
-    'chili pepper',
-    'strawberries',
-    'strawberry',
-    'fresas',
-    'watermelons',
-    'watermelon',
-    'sandía',
-    'tomatoes',
-    'tomates',
-    'tometo',
-    'tomato',
-    'peppers',
-    'pimientos',
-    'pepers',
-    'pepper',
-    'potatoes',
-    'papas',
-    'potato',
-    'cowpeas',
-    'cowpea',
-    'beans',
-    'frijoles',
-    'grapes',
-    'uvas',
-    'raisins',
-    'grape',
-    'apples',
-    'manzanas',
-    'apple',
-    'okro',
-    'okra',
-    'maize',
-    'maíz',
-    'corn',
-    'cabbage',
-    'onions',
-    'onion',
-    'cucumbers',
-    'cucumber',
-    'cucmber',
-    'cassava',
-    'yam',
-    'cocoa',
-  ];
-  let foundCrop = 'unknown';
-  for (const kw of cropKeywords) {
-    if (lower.includes(kw)) {
-      foundCrop = normalizeCropName(kw);
-      break;
-    }
-  }
-
-  let foundPlot = 'Main Plot';
-  const plotPatterns = [
-    /\b(north block|lote norte|lote sur|parcelle [a-z0-9]+|lote [a-z0-9]+|talhão [a-z0-9]+|back plot|front bed|upper farm|hillside vineyard|old orchard|east field|south field|north field|south ridge|valley plot|east strip|store plot|road side|gate side|near borehole|old farm|main plot)\b/i,
-    /\b((?:high tunnel|plot|block|bed|farm|greenhouse|polyhouse|ranch|sector|terrace|orchard|vineyard|field)\s+[a-z0-9]+)\b/i,
-  ];
-  for (const pat of plotPatterns) {
-    const m = input.match(pat);
-    if (m) {
-      foundPlot = m[1]
-        .split(' ')
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
-      break;
-    }
-  }
-
-  const resolvedDate = resolveRelativeDate(input, today) ?? formatIsoDate(today);
-  const multipleProducts = matchedProducts.length > 1 || /\band\b.*\b(then|also)\b/i.test(input);
-  const unknownChemical = !primaryProduct;
-  const expiryFlagged = /\b(expired|out of date|exp\s*202[0-5])\b/i.test(input);
-  const needsCloudEscalation = multipleProducts || unknownChemical;
-
-  const additionalItems: ExtractedSprayItem[] =
-    matchedProducts.length > 1
-      ? matchedProducts.slice(1).map((mp) => ({
-          productText: mp.commonBrands[0],
-          matchedProductId: mp.id,
-          crop: foundCrop,
-          plot: foundPlot,
-          sprayDate: resolvedDate,
-        }))
-      : [];
-
-  let ambiguityNote: string | undefined;
-  if (multipleProducts) {
-    ambiguityNote = `Detected ${matchedProducts.length} products (${matchedProducts.map((p) => p.commonBrands[0]).join(' + ')}). Escalate to Cloud Gemini (or queue offline) to split into separate plot records.`;
-  } else if (unknownChemical) {
-    ambiguityNote = 'Could not match a verified active ingredient from the local PHI table. Please confirm manually or escalate to Cloud Gemini.';
-  }
-
-  return {
-    detectedLanguage,
-    productText: primaryProduct ? primaryProduct.commonBrands[0] : '',
-    matchedProductId: primaryProduct?.id ?? null,
-    crop: foundCrop,
-    plot: foundPlot,
-    sprayDate: resolvedDate,
-    additionalItems: additionalItems.length > 0 ? additionalItems : undefined,
-    expiryFlagged,
-    confidence: needsCloudEscalation ? 'low' : 'medium',
-    needsCloudEscalation,
-    ambiguityNote,
-  };
-}
-
 async function runDirectChromeNano(prompt: string): Promise<string | null> {
   const g = globalThis as unknown as {
     LanguageModel?: ChromeLanguageModelGlobal;
@@ -408,6 +238,9 @@ async function runDirectChromeNano(prompt: string): Promise<string | null> {
   try {
     const factory = g.LanguageModel?.create ? g.LanguageModel : g.ai?.languageModel;
     if (!factory?.create) return null;
+    // Only use Nano when it is already on the device. Calling create() while it is merely
+    // "downloadable" tries to start a download and stalls the note for seconds.
+    if ((await detectChromeNano()).status !== 'available') return null;
 
     const session = await factory.create({
       expectedInputs: [{ type: 'text', languages: ['en'] }],
@@ -522,41 +355,13 @@ export async function parseSprayEntryHybrid(
   if (rawModelText) {
     const obj = safeParseJsonObject(rawModelText);
     if (obj) {
-      const productText = String(obj.productText ?? '').trim();
-      const matched = matchProductFromTable(productText || rawInput, products);
-      const crop = normalizeCropName(String(obj.crop ?? 'unknown'));
-      const plot = String(obj.plot ?? 'Main Plot').trim() || 'Main Plot';
-
-      const rawDate = String(obj.sprayDate ?? '').trim();
-      const sprayDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
-        ? rawDate
-        : (resolveRelativeDate(rawInput, today) ?? todayIso);
-
-      const rawExtra = Array.isArray(obj.additionalItems) ? obj.additionalItems : [];
-      const additionalItems: ExtractedSprayItem[] = rawExtra
-        .map((item) => {
-          const rec = item as Record<string, unknown>;
-          const pTxt = String(rec.productText ?? '').trim();
-          const mProd = matchProductFromTable(pTxt, products);
-          const itemDate = String(rec.sprayDate ?? '').trim();
-          return {
-            productText: pTxt || (mProd?.commonBrands[0] ?? ''),
-            matchedProductId: mProd?.id ?? null,
-            crop: normalizeCropName(String(rec.crop ?? crop)),
-            plot: String(rec.plot ?? plot).trim() || plot,
-            sprayDate: /^\d{4}-\d{2}-\d{2}$/.test(itemDate) ? itemDate : sprayDate,
-          };
-        })
-        .filter((x) => Boolean(x.matchedProductId || x.productText));
-
-      const multiOrAmbig =
-        Boolean(obj.multipleProductsOrAmbiguous) || additionalItems.length > 0 || !matched;
-      const confidence =
-        obj.confidence === 'high' || obj.confidence === 'medium' || obj.confidence === 'low'
-          ? obj.confidence
-          : matched
-            ? 'high'
-            : 'low';
+      const draft = mapModelOutput(obj, {
+        rawInput,
+        onDevice: route !== 'CLOUD_FIREBASE',
+        escalated,
+        products,
+        today,
+      });
 
       const telemetry: InferenceTelemetry = {
         route,
@@ -570,26 +375,12 @@ export async function parseSprayEntryHybrid(
       };
       recordTelemetryEvent(telemetry);
 
-      return {
-        rawInput,
-        detectedLanguage: obj.detectedLanguage ? String(obj.detectedLanguage) : 'en',
-        productText: productText || (matched?.commonBrands[0] ?? ''),
-        matchedProductId: matched?.id ?? null,
-        crop,
-        plot,
-        sprayDate,
-        additionalItems: additionalItems.length > 0 ? additionalItems : undefined,
-        expiryFlagged: Boolean(obj.expiryFlagged),
-        confidence,
-        needsCloudEscalation: !escalated && (multiOrAmbig || confidence === 'low'),
-        ambiguityNote: obj.ambiguityNote ? String(obj.ambiguityNote) : undefined,
-        telemetry,
-      };
+      return { ...draft, telemetry };
     }
   }
 
   // Path 3: Deterministic offline fallback
-  const fb = deterministicParseFallback(rawInput, products, today);
+  const fb = parseNoteWithRules(rawInput, products, today);
   const telemetry: InferenceTelemetry = {
     route: 'DETERMINISTIC_FALLBACK',
     modelLabel: 'Offline Deterministic Extractor',
@@ -721,20 +512,23 @@ Answer:`;
 
   const latencyMs = Math.round(performance.now() - started);
   if (matched) {
+    const product = matched.latestRecord.productName.split(' (')[0];
+    const days = `${matched.daysRemaining} more day${matched.daysRemaining === 1 ? '' : 's'}`;
     const answer =
       matched.status === 'SAFE'
-        ? `Yes — ${matched.plot} (${matched.crop}) is SAFE to harvest today. The ${matched.latestRecord.phiDays}-day waiting period for ${matched.latestRecord.productName} ended on ${formatDisplayDate(matched.safeHarvestDate)}.`
-        : `No — DO NOT harvest ${matched.plot} (${matched.crop}) today. Wait ${matched.daysRemaining} more day(s): safe to harvest from ${formatDisplayDate(matched.safeHarvestDate)} (${matched.latestRecord.phiDays}-day label PHI after ${matched.latestRecord.productName}).`;
+        ? `Yes. ${matched.plot} ${matched.crop} is safe to harvest today. The ${matched.latestRecord.phiDays}-day waiting period after ${product} ended on ${formatDisplayDate(matched.safeHarvestDate)}.`
+        : `Not yet. Wait ${days} before harvesting ${matched.plot} ${matched.crop}. It is safe from ${formatDisplayDate(matched.safeHarvestDate)}, ${matched.latestRecord.phiDays} days after the ${product} spray.${matched.restrictedWarning ? ' This product also has an export alert, so check with your buyer.' : ''}`;
     return { answer, route: 'DETERMINISTIC_FALLBACK', latencyMs };
   }
 
   const summaryLines = summaries.map((s) =>
     s.status === 'SAFE'
-      ? `${s.plot} (${s.crop}): SAFE today.`
-      : `${s.plot} (${s.crop}): WAIT ${s.daysRemaining}d (safe ${formatDisplayDate(s.safeHarvestDate)}).`
+      ? `• ${s.plot} ${s.crop}: ready today`
+      : `• ${s.plot} ${s.crop}: wait ${s.daysRemaining} day${s.daysRemaining === 1 ? '' : 's'} (safe from ${formatDisplayDate(s.safeHarvestDate)})`
   );
+  const readyCount = summaries.filter((s) => s.status === 'SAFE').length;
   return {
-    answer: `Current plot harvest status:\n${summaryLines.join('\n')}`,
+    answer: `${readyCount} of ${summaries.length} plots are ready to harvest today.\n${summaryLines.join('\n')}`,
     route: 'DETERMINISTIC_FALLBACK',
     latencyMs,
   };
@@ -743,6 +537,17 @@ Answer:`;
 /**
  * Cloud Escalation feature: Executive Buyer / Cooperative Audit Summary (`ONLY_IN_CLOUD`).
  */
+/** The summary is shown as plain text on the passport, so drop any markdown the model adds. */
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/^#{1,6}\s+.*$/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/^\s*[-*]\s+/gm, '')
+    .replace(/\s*\n\s*/g, ' ')
+    .trim();
+}
+
 export async function generateBuyerComplianceSummary(
   records: SprayRecord[],
   farmName: string
@@ -767,6 +572,7 @@ Highlight:
 2. Which blocks/plots have cleared their Pre-Harvest Interval (PHI) and are ready for market.
 3. Any plots in mandatory waiting windows or flagged for EU/EPA export Maximum Residue Limit (MRL) holds.
 Do not invent data or recommend chemicals.
+Write plain text only: no markdown, no heading, no bullet points, at most 120 words.
 
 Records:
 ${tableLines}`;
@@ -790,7 +596,7 @@ ${tableLines}`;
         timestamp: new Date().toISOString(),
       });
       return {
-        summary: res.response.text().trim(),
+        summary: stripMarkdown(res.response.text()),
         route: 'CLOUD_FIREBASE',
         latencyMs,
       };

@@ -51,12 +51,9 @@ rules_version = '2';
 //      - createdAt: string (10..64 chars, ISO-8601) or timestamp (required, immutable) - Issuance timestamp
 //      - ownerUid: string (required, 1..128 chars, == request.auth.uid, immutable) - Issuing grower UID
 //    Optional Non-PII Compliance Metadata Fields (strictly typed & bounded):
-//      - id, passportId, lotCode, farmCode, growerName, regionId, standardName, shortBadge,
-//        status, daysRemaining, phiDays, reiHours, reentrySafe, safeReentryIso,
-//        productId, productName, lastProduct, activeIngredient, sprayDate,
-//        lastSprayDate, recordCount, estimatedKg, euExportEligible, usEpaEligible,
-//        omriOrganicEligible, markets, restrictedWarning, summary, executiveSummary,
-//        gpsCoords, updatedAt
+//      - id, passportId, lotCode, regionId, standardName, status, phiDays, reiHours,
+//        productName, activeIngredient, lastSprayDate, recordCount, euExportEligible,
+//        usEpaEligible, omriOrganicEligible, restrictedWarning, summary, updatedAt
 //
 // ===============================================================
 
@@ -311,109 +308,68 @@ service cloud.firestore {
              isValidOptionalTimestampOrIso('updatedAt');
     }
 
+    // Cheap optional-field checks on a value already read with data.get(field, null).
+    // The earlier per-field helpers re-read request.resource.data several times per field,
+    // which ran past the rules evaluation budget once a passport carried ~12 fields.
+    function optStr(v, minLen, maxLen) {
+      return v == null || (v is string && v.size() >= minLen && v.size() <= maxLen);
+    }
+
+    function optInt(v, minVal, maxVal) {
+      return v == null || (v is int && v >= minVal && v <= maxVal);
+    }
+
+    function optBool(v) {
+      return v == null || v is bool;
+    }
+
+    function optIsoDate(v) {
+      return v == null || isValidIsoDateOrDateTime(v);
+    }
+
     function isValidLotPassport(data, passportId) {
-      let requiredFields = [
-        'farmName',
-        'plot',
-        'crop',
-        'safeHarvestDate',
-        'integrityHash',
-        'createdAt',
-        'ownerUid'
-      ];
-
-      let allowedFields = [
-        'id',
-        'passportId',
-        'lotCode',
-        'farmName',
-        'farmCode',
-        'growerName',
-        'plot',
-        'crop',
-        'regionId',
-        'standardName',
-        'shortBadge',
-        'status',
-        'daysRemaining',
-        'phiDays',
-        'reiHours',
-        'reentrySafe',
-        'safeHarvestDate',
-        'safeReentryIso',
-        'productId',
-        'productName',
-        'lastProduct',
-        'activeIngredient',
-        'sprayDate',
-        'lastSprayDate',
-        'recordCount',
-        'estimatedKg',
-        'euExportEligible',
-        'usEpaEligible',
-        'omriOrganicEligible',
-        'markets',
-        'restrictedWarning',
-        'summary',
-        'executiveSummary',
-        'integrityHash',
-        'gpsCoords',
-        'createdAt',
-        'updatedAt',
-        'ownerUid'
-      ];
-
-      return hasRequiredFields(requiredFields) &&
-             hasOnlyAllowedFields(allowedFields) &&
-             // Required fields validation
-             validStringLength('farmName', 1, 160) &&
-             validStringLength('plot', 1, 120) &&
-             validStringLength('crop', 1, 80) &&
-             validStringLength('safeHarvestDate', 10, 40) &&
+      return data.keys().hasAll([
+               'farmName', 'plot', 'crop', 'safeHarvestDate',
+               'integrityHash', 'createdAt', 'ownerUid'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'passportId', 'lotCode', 'farmName', 'plot', 'crop',
+               'regionId', 'standardName', 'status', 'phiDays', 'reiHours',
+               'safeHarvestDate', 'productName', 'activeIngredient', 'lastSprayDate',
+               'recordCount', 'euExportEligible', 'usEpaEligible', 'omriOrganicEligible',
+               'restrictedWarning', 'summary', 'integrityHash', 'createdAt', 'updatedAt',
+               'ownerUid'
+             ]) &&
+             // Required fields
+             data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 160 &&
+             data.plot is string && data.plot.size() >= 1 && data.plot.size() <= 120 &&
+             data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 80 &&
              isValidIsoDateOrDateTime(data.safeHarvestDate) &&
-             validStringLength('integrityHash', 6, 128) &&
-             validStringLength('ownerUid', 1, 128) &&
+             data.integrityHash is string && data.integrityHash.size() >= 6 && data.integrityHash.size() <= 128 &&
              data.ownerUid == request.auth.uid &&
-             ((data.createdAt is string && isValidIsoDateOrDateTime(data.createdAt)) ||
-              data.createdAt is timestamp) &&
-             // Optional non-PII compliance fields validation
-             (!('id' in data) ||
-              data.id == null ||
-              (data.id is string && data.id == passportId)) &&
-             (!('passportId' in data) ||
-              data.passportId == null ||
-              (data.passportId is string && data.passportId == passportId)) &&
-             isValidOptionalString('lotCode', 1, 64) &&
-             isValidOptionalString('farmCode', 1, 64) &&
-             isValidOptionalString('growerName', 1, 120) &&
-             isValidOptionalString('regionId', 1, 40) &&
-             isValidOptionalString('standardName', 1, 160) &&
-             isValidOptionalString('shortBadge', 1, 40) &&
-             (!('status' in data) ||
-              data.status == null ||
-              data.status in ['SAFE', 'WAIT', 'RESTRICTED']) &&
-             isValidOptionalInt('daysRemaining', 0, 3650) &&
-             isValidOptionalInt('phiDays', 0, 365) &&
-             isValidOptionalInt('reiHours', 0, 720) &&
-             isValidOptionalBool('reentrySafe') &&
-             isValidOptionalIsoDate('safeReentryIso') &&
-             isValidOptionalString('productId', 1, 120) &&
-             isValidOptionalString('productName', 1, 200) &&
-             isValidOptionalString('lastProduct', 1, 200) &&
-             isValidOptionalString('activeIngredient', 1, 200) &&
-             isValidOptionalIsoDate('sprayDate') &&
-             isValidOptionalIsoDate('lastSprayDate') &&
-             isValidOptionalInt('recordCount', 0, 10000) &&
-             isValidOptionalNumber('estimatedKg', 0, 10000000) &&
-             isValidOptionalBool('euExportEligible') &&
-             isValidOptionalBool('usEpaEligible') &&
-             isValidOptionalBool('omriOrganicEligible') &&
-             isValidOptionalMarkets() &&
-             isValidOptionalString('restrictedWarning', 0, 500) &&
-             isValidOptionalString('summary', 0, 2500) &&
-             isValidOptionalString('executiveSummary', 0, 2500) &&
-             isValidOptionalString('gpsCoords', 0, 120) &&
-             isValidOptionalTimestampOrIso('updatedAt');
+             (isValidIsoDateOrDateTime(data.createdAt) || data.createdAt is timestamp) &&
+             // The id fields, when present, must match the document id
+             (data.get('id', passportId) == passportId) &&
+             (data.get('passportId', passportId) == passportId) &&
+             // Optional non-PII compliance metadata
+             optStr(data.get('lotCode', null), 1, 64) &&
+             optStr(data.get('regionId', null), 1, 40) &&
+             optStr(data.get('standardName', null), 1, 160) &&
+             (data.get('status', 'SAFE') in ['SAFE', 'WAIT', 'RESTRICTED']) &&
+             optInt(data.get('phiDays', null), 0, 365) &&
+             optInt(data.get('reiHours', null), 0, 720) &&
+             optStr(data.get('productName', null), 1, 200) &&
+             optStr(data.get('activeIngredient', null), 1, 200) &&
+             optIsoDate(data.get('lastSprayDate', null)) &&
+             optInt(data.get('recordCount', null), 0, 10000) &&
+             optBool(data.get('euExportEligible', null)) &&
+             optBool(data.get('usEpaEligible', null)) &&
+             optBool(data.get('omriOrganicEligible', null)) &&
+             optStr(data.get('restrictedWarning', null), 0, 500) &&
+             optStr(data.get('summary', null), 0, 2500) &&
+             (data.get('updatedAt', null) == null ||
+              data.updatedAt is timestamp ||
+              isValidIsoDateOrDateTime(data.updatedAt));
     }
 
     // ===============================================================

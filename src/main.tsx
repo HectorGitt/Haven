@@ -1,7 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/fraunces';
 import './styles.css';
 import App from './App';
+import { VerifyPage } from './components/VerifyPage';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -11,8 +14,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+// Buyers scanning a crate QR land on /verify/{id}: a read-only page, not the grower app.
+const verifyMatch = window.location.pathname.match(/^\/verify\/([a-z0-9]{8,64})\/?$/i);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {verifyMatch ? <VerifyPage passportId={verifyMatch[1]} /> : <App />}
   </StrictMode>
 );

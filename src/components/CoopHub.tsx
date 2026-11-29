@@ -10,6 +10,7 @@ import {
 import type { CoopMemberLot, MarketTarget, SprayRecord } from '../types';
 import { addDaysIso, formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safetyMath';
 import { makeQuickSyncHash } from '../services/telemetry';
+import { cropGlyph } from '../data/crops';
 
 interface Props {
   userRecords: SprayRecord[];
@@ -90,13 +91,20 @@ function buildBaselineMemberLots(): CoopMemberLot[] {
   ];
 }
 
+const MARKETS: { id: MarketTarget; label: string; hint: string }[] = [
+  { id: 'eu_export', label: 'EU export', hint: 'EU residue limits (EFSA)' },
+  { id: 'us_epa', label: 'US buyer', hint: 'US EPA tolerances' },
+  { id: 'domestic', label: 'Local market', hint: 'Label waiting period only' },
+  { id: 'organic_omri', label: 'Organic', hint: 'OMRI-listed inputs only' },
+];
+
 export function CoopHub({ userRecords }: Props) {
   const [targetMarket, setTargetMarket] = useState<MarketTarget>('eu_export');
 
   const userPlots = summarizePlots(userRecords);
   const userLots: CoopMemberLot[] = userPlots.map((p, idx) => ({
     id: `you-${idx}`,
-    growerName: 'Your Farm (Live Synced)',
+    growerName: 'Your farm',
     farmCode: 'YOU-01',
     plot: p.plot,
     crop: p.crop,
@@ -115,139 +123,155 @@ export function CoopHub({ userRecords }: Props) {
 
   const allLots = [...userLots, ...buildBaselineMemberLots()];
 
-  function checkMarketPass(lot: CoopMemberLot): {
-    allowed: boolean;
-    reason: string;
-  } {
+  function gate(lot: CoopMemberLot): { kind: 'cleared' | 'waiting' | 'held'; reason: string } {
     if (lot.daysRemaining > 0) {
-      return { allowed: false, reason: `PHI Wait (${lot.daysRemaining}d left)` };
+      return {
+        kind: 'waiting',
+        reason: `Wait ${lot.daysRemaining} day${lot.daysRemaining === 1 ? '' : 's'}`,
+      };
     }
     if (targetMarket === 'eu_export' && !lot.euExportEligible) {
-      return { allowed: false, reason: 'MRL Hold (EU Non-Approved Active)' };
+      return { kind: 'held', reason: 'Held: not allowed in the EU' };
     }
     if (targetMarket === 'us_epa' && !lot.usEpaEligible) {
-      return { allowed: false, reason: 'MRL Hold (US EPA Zero Tolerance)' };
+      return { kind: 'held', reason: 'Held: no US tolerance' };
     }
     if (targetMarket === 'organic_omri' && !lot.omriOrganicEligible) {
-      return { allowed: false, reason: 'Synthetic Input (Non-OMRI)' };
+      return { kind: 'held', reason: 'Held: not organic' };
     }
-    return { allowed: true, reason: 'Cleared to Load' };
+    return { kind: 'cleared', reason: 'Cleared to load' };
   }
 
-  const clearedKg = allLots
-    .filter((l) => checkMarketPass(l).allowed)
-    .reduce((s, l) => s + l.estimatedKg, 0);
-  const heldLots = allLots.filter((l) => !checkMarketPass(l).allowed);
+  const decided = allLots.map((l) => ({ lot: l, g: gate(l) }));
+  const cleared = decided.filter((d) => d.g.kind === 'cleared');
+  const clearedKg = cleared.reduce((s, d) => s + d.lot.estimatedKg, 0);
+  const totalKg = allLots.reduce((s, l) => s + l.estimatedKg, 0);
+  const held = decided.filter((d) => d.g.kind !== 'cleared');
+  const market = MARKETS.find((m) => m.id === targetMarket)!;
 
   return (
-    <section className="card">
-      <div className="card-header">
+    <>
+      <div className="page-head">
         <div>
-          <h2>
-            <Users size={18} className="inline-icon" /> Cooperative &amp; Packhouse Container Gatekeeper
-          </h2>
-          <p className="muted">
-            Aggregates synced member spray diaries before loading a shared truck or export container—preventing a single MRL-noncompliant farm lot from contaminating an entire shipment.
+          <h1>Co-op gate</h1>
+          <p>
+            Before a shared truck or export container is loaded, check every member's lot against
+            the buyer's rules. One non-compliant lot can get a whole shipment rejected.
           </p>
         </div>
-
-        <label className="field" style={{ minWidth: '240px' }}>
-          <span>Destination Buyer / Shipment Standard</span>
-          <select
-            value={targetMarket}
-            onChange={(e) => setTargetMarket(e.target.value as MarketTarget)}
-          >
-            <option value="eu_export">EU Export Container (EFSA MRL)</option>
-            <option value="us_epa">US Retail / Packhouse (EPA WPS)</option>
-            <option value="domestic">Domestic Wholesale (PHI Cleared)</option>
-            <option value="organic_omri">Certified Organic Lot (OMRI Only)</option>
-          </select>
-        </label>
       </div>
 
-      <div className="benchmark-stats">
-        <div className="stat-box">
-          <span className="metric-label">
-            <Truck size={13} /> Cleared Volume Ready to Load
+      <section className="card">
+        <div className="card-head" style={{ marginBottom: 12 }}>
+          <div>
+            <h2 className="card-title">
+              <Truck size={18} /> Where is this load going?
+            </h2>
+            <p className="card-sub">{market.hint}</p>
+          </div>
+        </div>
+        <div className="segmented" role="tablist" aria-label="Destination market">
+          {MARKETS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="tab"
+              aria-selected={targetMarket === m.id}
+              className={targetMarket === m.id ? 'active' : ''}
+              onClick={() => setTargetMarket(m.id)}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <div className="stat-grid">
+        <div className="stat">
+          <span>
+            <Truck size={14} /> Ready to load
           </span>
-          <strong className="text-green">{(clearedKg / 1000).toFixed(1)} metric tons</strong>
+          <strong className="text-safe">{(clearedKg / 1000).toFixed(1)} t</strong>
+          <small>of {(totalKg / 1000).toFixed(1)} t across all lots</small>
         </div>
-        <div className="stat-box">
-          <span className="metric-label">Cleared Member Lots</span>
+        <div className="stat">
+          <span>
+            <CheckCircle2 size={14} /> Lots cleared
+          </span>
           <strong>
-            {allLots.length - heldLots.length} / {allLots.length} lots
+            {cleared.length}
+            <span className="muted" style={{ display: 'inline', fontSize: '1rem' }}>
+              {' '}
+              / {allLots.length}
+            </span>
           </strong>
+          <small>for {market.label.toLowerCase()}</small>
         </div>
-        <div className="stat-box">
-          <span className="metric-label">Quarantined / Held Lots</span>
-          <strong className={heldLots.length > 0 ? 'text-amber' : 'text-green'}>
-            {heldLots.length} lot{heldLots.length === 1 ? '' : 's'} blocked at gate
-          </strong>
+        <div className="stat">
+          <span>
+            <ShieldAlert size={14} /> Kept off the truck
+          </span>
+          <strong className={held.length > 0 ? 'text-alert' : 'text-safe'}>{held.length}</strong>
+          <small>{held.length === 0 ? 'Every lot passes' : 'still waiting or not allowed'}</small>
         </div>
       </div>
 
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Grower / Farm</th>
-              <th>Block &amp; Crop</th>
-              <th>Est. Lot</th>
-              <th>Last Spray &amp; Safe Date</th>
-              <th>Tamper Hash</th>
-              <th>Gate Decision</th>
-            </tr>
-          </thead>
-          <tbody>
-            {allLots.map((lot) => {
-              const gate = checkMarketPass(lot);
-              return (
-                <tr key={lot.id} className={lot.isCurrentUser ? 'row-highlight-user' : ''}>
-                  <td>
-                    <strong>{lot.growerName}</strong>
-                    <div className="muted-sm">{lot.farmCode}</div>
-                  </td>
-                  <td>
-                    <strong>{lot.plot}</strong>
-                    <div className="muted-sm">{lot.crop}</div>
-                  </td>
-                  <td>{lot.estimatedKg.toLocaleString()} kg</td>
-                  <td>
-                    {lot.lastProduct}
-                    <div className="muted-sm">
-                      Safe from {formatDisplayDate(lot.safeHarvestDate)}
-                    </div>
-                  </td>
-                  <td>
-                    <span className="hash-chip" title={lot.integrityHash}>
-                      <Lock size={11} />
-                      {lot.integrityHash.slice(0, 13)}
-                    </span>
-                  </td>
-                  <td>
-                    {gate.allowed ? (
-                      <span className="status-pill status-safe">
-                        <CheckCircle2 size={13} />
-                        {gate.reason}
-                      </span>
-                    ) : lot.daysRemaining > 0 ? (
-                      <span className="status-pill status-wait">
-                        <Clock size={13} />
-                        {gate.reason}
-                      </span>
-                    ) : (
-                      <span className="status-pill status-restricted">
-                        <ShieldAlert size={13} />
-                        {gate.reason}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2 className="card-title">
+              <Users size={18} /> Member lots
+            </h2>
+            <p className="card-sub">
+              Your plots come from your own diary. The other members are sample data for this demo.
+            </p>
+          </div>
+        </div>
+        <div className="lot-list">
+          {decided.map(({ lot, g }) => (
+            <div
+              key={lot.id}
+              className={`lot is-${g.kind} ${lot.isCurrentUser ? 'is-you' : ''}`}
+            >
+              <div className="lot-who">
+                <strong>
+                  {lot.growerName}{' '}
+                  {!lot.isCurrentUser && <span className="sample-tag">Sample</span>}
+                </strong>
+                <span>
+                  {cropGlyph(lot.crop)} {lot.plot} · {lot.crop} · {lot.estimatedKg.toLocaleString()} kg
+                </span>
+              </div>
+              <div className="lot-detail">
+                <span>
+                  Last spray <b>{lot.lastProduct.split(' (')[0]}</b>
+                </span>
+                <span>
+                  Safe from <b>{formatDisplayDate(lot.safeHarvestDate)}</b>
+                </span>
+                <span className="hash" title={lot.integrityHash}>
+                  <Lock size={11} />
+                  {lot.integrityHash.slice(0, 10)}
+                </span>
+              </div>
+              <span
+                className={`badge ${
+                  g.kind === 'cleared' ? 'badge-safe' : g.kind === 'waiting' ? 'badge-wait' : 'badge-restricted'
+                }`}
+              >
+                {g.kind === 'cleared' ? (
+                  <CheckCircle2 size={13} />
+                ) : g.kind === 'waiting' ? (
+                  <Clock size={13} />
+                ) : (
+                  <ShieldAlert size={13} />
+                )}
+                {g.reason}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
   );
 }

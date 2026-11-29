@@ -8,6 +8,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { TextToSpeechClient } from '@google-cloud/text-to-speech';
 import { localDateAndHour, plotsClearingOn, reminderText } from './harvest.js';
 import { enforceLimit } from './limits.js';
+import { deleteGrowerData } from './account.js';
 
 setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
 initializeApp();
@@ -222,4 +223,19 @@ export const reportClientError = onCall({ enforceAppCheck: true, invoker: 'publi
     kind: clip(req.data?.kind, 40),
   });
   return { ok: true };
+});
+
+// ---------------------------------------------------------------------------
+// "Delete my account and data", from the account panel. The app sends the word DELETE
+// so a stray call can't wipe a diary.
+// ---------------------------------------------------------------------------
+
+export const deleteMyAccount = onCall({ enforceAppCheck: true, invoker: 'public' }, async (req) => {
+  requireUser(req);
+  if (req.data?.confirm !== 'DELETE') {
+    throw new HttpsError('failed-precondition', 'Confirm by sending the word DELETE.');
+  }
+  const counts = await deleteGrowerData(req.auth.uid);
+  logger.info('Grower deleted their account', { counts });
+  return { ok: true, counts };
 });

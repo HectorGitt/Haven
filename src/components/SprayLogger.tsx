@@ -100,6 +100,8 @@ export function SprayLogger({
   const fileRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
+  /** The photo being (or last) read, shown beside the result so the farmer sees what the AI saw. */
+  const [labelPhotoUrl, setLabelPhotoUrl] = useState<string | null>(null);
   const labelProductId = labelScan?.match.status === 'matched' ? labelScan.match.product.id : null;
 
   // Fetch factual Open-Meteo rain check whenever GPS + sprayDate are present while online
@@ -122,10 +124,12 @@ export function SprayLogger({
     setScanning(true);
     setLabelScan(null);
     setPendingPhoto(null);
+    setLabelPhotoUrl(null);
     try {
       let photo: string;
       try {
         photo = await toJpegBase64(file);
+        setLabelPhotoUrl(`data:image/jpeg;base64,${photo}`);
       } catch {
         setLabelScan(await readProductLabel(file, products));
         return;
@@ -517,10 +521,28 @@ export function SprayLogger({
             </div>
           </div>
 
+          {scanning && labelPhotoUrl && (
+            <div className="alert alert-info" role="status">
+              <span className="label-photo is-scanning">
+                <img src={labelPhotoUrl} alt="The label photo being read" />
+              </span>
+              <div className="alert-body">
+                <span>
+                  <strong>Reading the label…</strong> Gemini transcribes the printed text; Haven
+                  then checks it against the label table.
+                </span>
+              </div>
+            </div>
+          )}
+
           {labelScan && (
             <LabelScanCard
               scan={labelScan}
-              onDismiss={() => setLabelScan(null)}
+              photoUrl={labelPhotoUrl}
+              onDismiss={() => {
+                setLabelScan(null);
+                setLabelPhotoUrl(null);
+              }}
               onOpenShelfForm={() => setShowShelfModal(true)}
             />
           )}
@@ -539,7 +561,9 @@ export function SprayLogger({
 
           {pendingPhoto && (
             <div className="alert alert-info" role="status">
-              <Clock size={18} />
+              <span className="label-photo">
+                <img src={`data:image/jpeg;base64,${pendingPhoto}`} alt="The kept label photo" />
+              </span>
               <div className="alert-body">
                 <span>
                   <strong>Label photo kept.</strong> With no signal Haven can't read the photo yet.
@@ -896,10 +920,12 @@ export function SprayLogger({
 
 function LabelScanCard({
   scan,
+  photoUrl,
   onDismiss,
   onOpenShelfForm,
 }: {
   scan: LabelScanResult;
+  photoUrl: string | null;
   onDismiss: () => void;
   onOpenShelfForm: () => void;
 }) {
@@ -936,7 +962,13 @@ function LabelScanCard({
 
   return (
     <div className={`alert ${tone}`} role="status">
-      <ScanLine size={18} />
+      {photoUrl ? (
+        <span className="label-photo">
+          <img src={photoUrl} alt="The label photo that was read" />
+        </span>
+      ) : (
+        <ScanLine size={18} />
+      )}
       <div className="alert-body">
         <span>
           <strong>{title}</strong> {body}

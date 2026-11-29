@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeRecords } from '../src/services/storage';
+import { scrub } from '../src/services/monitoring';
 import type { SprayRecord } from '../src/types';
 
 const rec = (id: string, sprayDate: string, syncStatus: SprayRecord['syncStatus']): SprayRecord =>
@@ -38,4 +39,11 @@ test('newest spray first', () => {
     [rec('new', '2026-11-28', 'synced')]
   );
   assert.deepEqual(merged.map((r) => r.id), ['new', 'old']);
+});
+
+test('error reports drop query strings and fragments from URLs', () => {
+  assert.equal(
+    scrub('at https://haven-spray-diary.web.app/assets/a.js?lat=6.5&lon=3.4:10:5 and http://x.test/p#token'),
+    'at https://haven-spray-diary.web.app/assets/a.js and http://x.test/p'
+  );
 });

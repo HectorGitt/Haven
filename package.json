@@ -11,7 +11,8 @@
     "test": "tsx --test tests/*.test.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test:functions": "node --test functions/harvest.test.js"
+    "test:functions": "node --test functions/harvest.test.js functions/limits.test.js",
+    "test:rules": "tsx --test tests/rules/*.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",

@@ -7,6 +7,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { TextToSpeechClient } from '@google-cloud/text-to-speech';
 import { localDateAndHour, plotsClearingOn, reminderText } from './harvest.js';
+import { enforceLimit } from './limits.js';
 
 setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
 initializeApp();
@@ -36,6 +37,7 @@ export const weather = onCall(
   { enforceAppCheck: true, invoker: 'public', secrets: [MAPS_SERVER_KEY] },
   async (req) => {
     requireUser(req);
+    await enforceLimit(req.auth.uid, 'weather');
     const lat = coord(req.data?.lat, -90, 90, 'lat');
     const lon = coord(req.data?.lon, -180, 180, 'lon');
     const base = 'https://weather.googleapis.com/v1';
@@ -91,6 +93,7 @@ export const speak = onCall({ enforceAppCheck: true, invoker: 'public' }, async 
   if (!text || text.length > 400) {
     throw new HttpsError('invalid-argument', 'Text must be 1 to 400 characters.');
   }
+  await enforceLimit(req.auth.uid, 'speak');
   const languageCode = VOICES.has(req.data?.languageCode) ? req.data.languageCode : 'en-GB';
   const [res] = await tts.synthesizeSpeech({
     input: { text },
@@ -186,4 +189,37 @@ export const confirmReminders = onCall({ enforceAppCheck: true, invoker: 'public
     }
   }
   return { sent };
+});
+
+// ---------------------------------------------------------------------------
+// Errors from the app (crashes, unhandled rejections), written in the format Google Cloud
+// Error Reporting picks up, so they are grouped and can alert by email. No personal data:
+// the message, stack and page path only; never the grower's notes or location.
+// ---------------------------------------------------------------------------
+
+const clip = (v, n) => String(v ?? '').slice(0, n);
+
+export const reportClientError = onCall({ enforceAppCheck: true, invoker: 'public' }, async (req) => {
+  requireUser(req);
+  await enforceLimit(req.auth.uid, 'reportClientError');
+  const message = clip(req.data?.message, 500).trim();
+  if (!message) throw new HttpsError('invalid-argument', 'message is required.');
+  const stack = clip(req.data?.stack, 4000);
+  const release = clip(req.data?.release, 40) || 'unknown';
+  // Error Reporting groups by the stack; it needs the first line to name the error.
+  const reportText = stack.startsWith(message) ? stack : `${message}\n${stack}`;
+  logger.write({
+    severity: 'ERROR',
+    message: reportText,
+    '@type': 'type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent',
+    serviceContext: { service: 'haven-web', version: release },
+    context: {
+      httpRequest: {
+        url: clip(req.data?.path, 200),
+        userAgent: clip(req.rawRequest?.headers?.['user-agent'], 300),
+      },
+    },
+    kind: clip(req.data?.kind, 40),
+  });
+  return { ok: true };
 });

@@ -5,6 +5,10 @@ import '@fontsource-variable/fraunces';
 import './styles.css';
 import App from './App';
 import { VerifyPage } from './components/VerifyPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { startMonitoring } from './services/monitoring';
+
+startMonitoring();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -19,6 +23,8 @@ const verifyMatch = window.location.pathname.match(/^\/verify\/([a-z0-9]{8,64})\
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {verifyMatch ? <VerifyPage passportId={verifyMatch[1]} /> : <App />}
+    <ErrorBoundary>
+      {verifyMatch ? <VerifyPage passportId={verifyMatch[1]} /> : <App />}
+    </ErrorBoundary>
   </StrictMode>
 );

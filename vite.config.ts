@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -35,8 +36,21 @@ function precacheManifest(): Plugin {
   };
 }
 
+/** The build's release id for error reports: CI sets HAVEN_RELEASE, else the git commit. */
+function releaseId(): string {
+  if (process.env.HAVEN_RELEASE) return process.env.HAVEN_RELEASE;
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
   plugins: [react(), precacheManifest()],
+  define: {
+    __HAVEN_RELEASE__: JSON.stringify(releaseId()),
+  },
   server: {
     port: 5173,
     open: false,

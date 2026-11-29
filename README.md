@@ -2,7 +2,7 @@
 
 **Live App:** [https://haven-spray-diary.web.app](https://haven-spray-diary.web.app) · **License:** Apache-2.0
 
-Built with **Firebase AI Logic** (`InferenceMode.PREFER_ON_DEVICE` + `InferenceMode.ONLY_IN_CLOUD`), **Chrome Built-in Gemini Nano**, **Firestore Offline Persistence & Live Co-op Rooms**, **Firebase Remote Config**, **Firebase Anonymous Auth**, and **Firebase App Check** (`reCAPTCHA Enterprise`).
+Built with **Firebase AI Logic** (`InferenceMode.PREFER_ON_DEVICE` + `InferenceMode.ONLY_IN_CLOUD`), **Chrome Built-in Gemini Nano**, **Firestore Offline Persistence & Live Co-op Rooms**, **Firebase Remote Config**, **Firebase Anonymous Auth**, **Firebase App Check** (`reCAPTCHA Enterprise`), **Cloud Functions for Firebase**, **Firebase Cloud Messaging**, **Google Maps Platform** (Maps Static satellite + Weather API) and **Cloud Text-to-Speech**.
 
 ---
 
@@ -33,9 +33,14 @@ Every crop sprayed with an insecticide, fungicide, or herbicide has two mandator
 4. **Repeat-Spray Stacking & Factual GPS Rain Checks:**
    - Detects back-to-back applications of the same active ingredient or IRAC/FRAC mode-of-action class within 14 days (residue stacking & resistance warning).
    - Queries Open-Meteo when GPS is pinned to report **factual spray-day rainfall (`mm`)** without inventing formulation rainfastness claims.
-5. **Offline Farm Yard Layout, Live REI Keep-Out Clock & 21-Day Harvest Calendar:**
-   - Zero-tile offline field block view scaled by hectare area, live minute-by-minute Worker Keep-Out (REI) countdowns, and a 21-day harvest unlock calendar.
-6. **Live Multi-Device Co-op Gate & Scannable Crate QR Passports (`/verify/{id}`):**
+5. **Farm Yard Home, Live REI Keep-Out Clock & 21-Day Harvest Calendar:**
+   - The home screen is the farm itself: one tile per plot, scaled by hectare area and coloured by status (Ready / Wait / Export alert), with live minute-by-minute Worker Keep-Out (REI) countdowns and a 21-day harvest unlock calendar.
+   - With signal, each pinned plot shows its **satellite view** (Maps Static API, browser key restricted by referrer). Offline, the tiles fall back to drawn crop rows, so the layout never depends on the network.
+6. **Field Weather, Read-Aloud & Harvest-Day Reminders (Cloud Functions, `europe-west1`):**
+   - **`weather`** callable (App Check enforced): Google **Weather API** current conditions plus the next 12 hours for the farm's location. The farm card shows rain chance and millimetres in the next 6 hours and points the farmer to the *rainfast time printed on their label*; Haven never decides whether to spray. The server key lives in Secret Manager; the last reading is cached on the phone for offline use.
+   - **`speak`** callable: **Cloud Text-to-Speech** reads each plot's verdict aloud ("North Block, tomato. Do not harvest yet. 3 days left. Safe from 2 December.") for farmers who would rather listen than read. Offline it falls back to the phone's own voice (`speechSynthesis`).
+   - **`harvestReminders`** (scheduled hourly): at **7 am in each phone's own time zone**, sends a **Firebase Cloud Messaging** web push on the morning a plot clears its strictest waiting period, flagging export restrictions. **`confirmReminders`** sends an immediate "reminders are on" notification so the farmer sees it work on their phone. Device tokens live under `users/{uid}/devices`, writable only by their owner.
+7. **Live Multi-Device Co-op Gate & Scannable Crate QR Passports (`/verify/{id}`):**
    - Share a 6-character Co-op code across member phones and the packhouse desk (`Firestore onSnapshot`) to screen shared shipments against `EU export`, `US buyer`, `Organic`, or `Local market` rules.
    - Print real ISO QR crate labels (`qrcode-generator`) that open a zero-login `/verify/{id}` check page recomputing harvest readiness *for today* backed by a **SHA-256 chain digest** over every confirmed spray record.
 
@@ -74,5 +79,14 @@ npm run build
    npx tsx scripts/remoteconfig-template.ts
    npx -y firebase-tools@latest deploy --only firestore:rules,remoteconfig,hosting
    ```
-4. For local App Check development (`VITE_FIREBASE_APPCHECK_DEBUG=true`), register the debug token under **Firebase Console → App Check → Apps → Manage debug tokens**.
-5. In Chrome Desktop, check `chrome://on-device-internals` (or enable `chrome://flags/#prompt-api-for-gemini-nano` and `#optimization-guide-on-device-model`), then click **Get on-device AI** in Haven's top bar.
+4. Optional Google APIs (each feature hides itself when its key is missing):
+   - **Satellite fields:** a browser key restricted to the *Maps Static API* and your site's referrers → `VITE_MAPS_BROWSER_KEY`.
+   - **Harvest-day reminders:** Firebase console → Project settings → Cloud Messaging → Web Push certificates → `VITE_FIREBASE_VAPID_KEY`.
+   - **Weather & read-aloud (Cloud Functions, Blaze plan):** enable the *Weather API* and *Cloud Text-to-Speech API*, store a server key restricted to the Weather API as a secret, then deploy:
+     ```bash
+     npx -y firebase-tools@latest functions:secrets:set MAPS_SERVER_KEY
+     npx -y firebase-tools@latest deploy --only functions
+     ```
+     The default compute service account needs `Cloud Datastore User` and `Firebase Cloud Messaging API Admin` for the reminder functions. Function helpers are tested with `node --test functions/harvest.test.js`.
+5. For local App Check development (`VITE_FIREBASE_APPCHECK_DEBUG=true`), register the debug token under **Firebase Console → App Check → Apps → Manage debug tokens**.
+6. In Chrome Desktop, check `chrome://on-device-internals` (or enable `chrome://flags/#prompt-api-for-gemini-nano` and `#optimization-guide-on-device-model`), then click **Get on-device AI** in Haven's top bar.

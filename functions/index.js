@@ -33,7 +33,7 @@ function coord(value, min, max, name) {
 // ---------------------------------------------------------------------------
 
 export const weather = onCall(
-  { enforceAppCheck: true, secrets: [MAPS_SERVER_KEY] },
+  { enforceAppCheck: true, invoker: 'public', secrets: [MAPS_SERVER_KEY] },
   async (req) => {
     requireUser(req);
     const lat = coord(req.data?.lat, -90, 90, 'lat');
@@ -85,7 +85,7 @@ export const weather = onCall(
 const tts = new TextToSpeechClient();
 const VOICES = new Set(['en-GB', 'en-US', 'en-IN', 'es-ES', 'es-US', 'fr-FR', 'pt-BR']);
 
-export const speak = onCall({ enforceAppCheck: true }, async (req) => {
+export const speak = onCall({ enforceAppCheck: true, invoker: 'public' }, async (req) => {
   requireUser(req);
   const text = String(req.data?.text ?? '').trim();
   if (!text || text.length > 400) {

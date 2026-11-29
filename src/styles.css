@@ -3320,3 +3320,63 @@ button.status-chip:hover {
   font-size: 0.75rem;
   color: var(--muted);
 }
+
+/* Satellite imagery of the farmer's own field (Maps Static API, online only). */
+.yard-field-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* With a photo: a flat dark wash for legible white text, status shown by a coloured
+   frame and the day-count chip. */
+.yard-field.has-photo {
+  color: #fff;
+  box-shadow: inset 0 0 0 3px var(--field-ink);
+}
+
+.yard-field.has-photo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 16, 12, 0.42);
+  pointer-events: none;
+}
+
+.yard-field.has-photo > :not(.yard-field-rows):not(.yard-field-photo) {
+  z-index: 1;
+}
+
+.yard-field.has-photo .yard-field-rows {
+  display: none;
+}
+
+.yard-field.has-photo .yard-field-count {
+  align-self: flex-start;
+  padding: 4px 10px 5px;
+  border-radius: 10px;
+  background: var(--field);
+}
+
+.yard-field.has-photo .yard-field-name small {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.yard-field.has-photo .yard-field-top {
+  color: #fff;
+}
+
+.yard-field.has-photo.is-selected {
+  box-shadow: inset 0 0 0 3px var(--field-ink), 0 0 0 3px var(--ink);
+}
+
+.plot-photo {
+  display: block;
+  width: calc(100% + 2 * var(--plot-pad, 18px));
+  height: 140px;
+  margin: calc(-1 * var(--plot-pad, 18px)) calc(-1 * var(--plot-pad, 18px)) 0;
+  object-fit: cover;
+}

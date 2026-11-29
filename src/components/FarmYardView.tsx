@@ -1,5 +1,7 @@
 import { CheckCircle2, ShieldAlert, Repeat, Timer, CalendarDays } from 'lucide-react';
-import type { PlotSafetySummary } from '../types';
+import type { PlotSafetySummary, SprayRecord } from '../types';
+import { plotLocation, satelliteImageUrl } from '../services/place';
+import { FieldPhoto } from './FieldPhoto';
 import { addDaysIso, formatDisplayDate, formatIsoDate } from '../engine/safetyMath';
 import { CropIcon } from './CropIcon';
 
@@ -19,6 +21,7 @@ export const plotKey = (p: PlotSafetySummary) => `${p.plot}__${p.crop}`;
 
 interface FarmYardProps {
   plots: PlotSafetySummary[];
+  records: SprayRecord[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
 }
@@ -28,13 +31,15 @@ interface FarmYardProps {
  * crop rows, coloured by whether it can be harvested, with the days left in large type.
  * Works fully offline (no map tiles). Tapping a field selects it.
  */
-export function FarmYard({ plots, selectedKey, onSelect }: FarmYardProps) {
+export function FarmYard({ plots, records, selectedKey, onSelect }: FarmYardProps) {
   return (
     <div className="yard" role="list" aria-label="Your fields">
       {plots.map((p) => {
         const key = plotKey(p);
         const status = p.status.toLowerCase();
         const wide = p.plotAreaHa >= 2.5;
+        const loc = plotLocation(p, records);
+        const photo = loc ? satelliteImageUrl(loc, { width: wide ? 480 : 240, height: 180, zoom: 18 }) : null;
         const label =
           p.status === 'SAFE'
             ? `${p.plot}, ${p.crop}: safe to harvest`
@@ -48,12 +53,13 @@ export function FarmYard({ plots, selectedKey, onSelect }: FarmYardProps) {
             role="listitem"
             aria-label={label}
             aria-pressed={selectedKey === key}
-            className={`yard-field is-${status} ${wide ? 'is-wide' : ''} ${
+            className={`yard-field is-${status} ${wide ? 'is-wide' : ''} ${photo ? 'has-photo' : ''} ${
               selectedKey === key ? 'is-selected' : ''
             }`}
             onClick={() => onSelect(key)}
           >
             <span className="yard-field-rows" aria-hidden="true" />
+            <FieldPhoto className="yard-field-photo" src={photo} alt="" />
             <span className="yard-field-top">
               <span className="yard-field-crop" aria-hidden="true">
                 <CropIcon crop={p.crop} size={20} />

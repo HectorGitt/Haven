@@ -33,6 +33,8 @@ import { CropIcon } from './CropIcon';
 import { RouteBadge } from './RouteBadge';
 import { FarmYard, HarvestCalendarView, formatReiCountdown, plotKey } from './FarmYardView';
 import { MarketMark } from './MarketMark';
+import { FieldPhoto } from './FieldPhoto';
+import { plotLocation, satelliteImageUrl } from '../services/place';
 
 interface Props {
   records: SprayRecord[];
@@ -227,7 +229,7 @@ export function FarmHome({
           {viewMode === 'list' && (
             <div className="plot-grid">
               {plots.map((p) => (
-                <PlotCard key={`${p.plot}-${p.crop}`} plot={p} />
+                <PlotCard key={`${p.plot}-${p.crop}`} plot={p} records={records} />
               ))}
             </div>
           )}
@@ -236,6 +238,7 @@ export function FarmHome({
             <div className="yard-layout">
               <FarmYard
                 plots={plots}
+                records={records}
                 selectedKey={selectedPlot ? plotKey(selectedPlot) : null}
                 onSelect={(key) => {
                   setSelectedKey(key);
@@ -249,7 +252,7 @@ export function FarmHome({
                   }
                 }}
               />
-              {selectedPlot && <PlotCard plot={selectedPlot} />}
+              {selectedPlot && <PlotCard plot={selectedPlot} records={records} />}
             </div>
           )}
 
@@ -350,7 +353,9 @@ export function FarmHome({
   );
 }
 
-function PlotCard({ plot }: { plot: PlotSafetySummary }) {
+function PlotCard({ plot, records }: { plot: PlotSafetySummary; records: SprayRecord[] }) {
+  const loc = plotLocation(plot, records);
+  const photo = loc ? satelliteImageUrl(loc, { width: 600, height: 220, zoom: 18 }) : null;
   const status = plot.status.toLowerCase() as 'safe' | 'wait' | 'restricted';
   const total = Math.max(plot.latestRecord.phiDays, plot.daysRemaining, 1);
   const progress = plot.status === 'SAFE' ? 1 : (total - plot.daysRemaining) / total;
@@ -359,6 +364,11 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
 
   return (
     <article className={`plot-card is-${status}`}>
+      <FieldPhoto
+        className="plot-photo"
+        src={photo}
+        alt={`Satellite view of ${plot.plot}`}
+      />
       <div className="plot-top">
         <div className="plot-ring" aria-hidden="true">
           <svg viewBox="0 0 72 72">

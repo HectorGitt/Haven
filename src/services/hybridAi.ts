@@ -6,7 +6,7 @@ import {
 } from 'firebase/ai';
 import { getFirebaseRuntime } from './firebase';
 import { recordTelemetryEvent } from './telemetry';
-import { detectLanguage, EXPIRY_PATTERN, mapModelOutput } from '../engine/extraction';
+import { mapModelOutput, parseNoteWithRules } from '../engine/extraction';
 import {
   findMentionedProducts,
   formatIsoDate,
@@ -227,144 +227,6 @@ function safeParseJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-function deterministicParseFallback(
-  input: string,
-  products: ProductEntry[],
-  today: Date
-): {
-  detectedLanguage: string;
-  productText: string;
-  matchedProductId: string | null;
-  crop: string;
-  plot: string;
-  sprayDate: string;
-  additionalItems?: ExtractedSprayItem[];
-  expiryFlagged: boolean;
-  confidence: 'high' | 'medium' | 'low';
-  needsCloudEscalation: boolean;
-  ambiguityNote?: string;
-} {
-  const lower = input.toLowerCase();
-  const detectedLanguage = detectLanguage(input);
-
-  const matchedProducts: ProductEntry[] = findMentionedProducts(lower, products);
-
-  let primaryProduct: ProductEntry | null = matchedProducts[0] ?? null;
-  if (!primaryProduct) {
-    primaryProduct = matchProductFromTable(input, products);
-  }
-
-  const cropKeywords = [
-    'bell peppers',
-    'bell pepper',
-    'chili peppers',
-    'chili pepper',
-    'strawberries',
-    'strawberry',
-    'fresas',
-    'watermelons',
-    'watermelon',
-    'sandía',
-    'tomatoes',
-    'tomates',
-    'tometo',
-    'tomato',
-    'peppers',
-    'pimientos',
-    'pepers',
-    'pepper',
-    'potatoes',
-    'papas',
-    'potato',
-    'cowpeas',
-    'cowpea',
-    'beans',
-    'frijoles',
-    'grapes',
-    'uvas',
-    'raisins',
-    'grape',
-    'apples',
-    'manzanas',
-    'apple',
-    'okro',
-    'okra',
-    'maize',
-    'maíz',
-    'corn',
-    'cabbage',
-    'onions',
-    'onion',
-    'cucumbers',
-    'cucumber',
-    'cucmber',
-    'cassava',
-    'yam',
-    'cocoa',
-  ];
-  let foundCrop = 'unknown';
-  for (const kw of cropKeywords) {
-    if (lower.includes(kw)) {
-      foundCrop = normalizeCropName(kw);
-      break;
-    }
-  }
-
-  let foundPlot = 'Main Plot';
-  const plotPatterns = [
-    /\b(north block|lote norte|lote sur|parcelle [a-z0-9]+|lote [a-z0-9]+|talhão [a-z0-9]+|back plot|front bed|upper farm|hillside vineyard|old orchard|east field|south field|north field|south ridge|valley plot|east strip|store plot|road side|gate side|near borehole|old farm|main plot)\b/i,
-    /\b((?:high tunnel|plot|block|bed|farm|greenhouse|polyhouse|ranch|sector|terrace|orchard|vineyard|field)\s+[a-z0-9]+)\b/i,
-  ];
-  for (const pat of plotPatterns) {
-    const m = input.match(pat);
-    if (m) {
-      foundPlot = m[1]
-        .split(' ')
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
-      break;
-    }
-  }
-
-  const resolvedDate = resolveRelativeDate(input, today) ?? formatIsoDate(today);
-  const multipleProducts = matchedProducts.length > 1 || /\band\b.*\b(then|also)\b/i.test(input);
-  const unknownChemical = !primaryProduct;
-  const expiryFlagged = EXPIRY_PATTERN.test(input);
-  const needsCloudEscalation = multipleProducts || unknownChemical;
-
-  const additionalItems: ExtractedSprayItem[] =
-    matchedProducts.length > 1
-      ? matchedProducts.slice(1).map((mp) => ({
-          productText: mp.commonBrands[0],
-          matchedProductId: mp.id,
-          crop: foundCrop,
-          plot: foundPlot,
-          sprayDate: resolvedDate,
-        }))
-      : [];
-
-  let ambiguityNote: string | undefined;
-  if (multipleProducts) {
-    ambiguityNote = `It mentions ${matchedProducts.length} products (${matchedProducts.map((p) => p.commonBrands[0]).join(' and ')}). Each one needs its own entry and its own waiting period.`;
-  } else if (unknownChemical) {
-    ambiguityNote = "The product isn't in the label table. Pick it from the list below, or let Cloud Gemini take a look.";
-  }
-
-  return {
-    detectedLanguage,
-    productText: primaryProduct ? primaryProduct.commonBrands[0] : '',
-    matchedProductId: primaryProduct?.id ?? null,
-    crop: foundCrop,
-    plot: foundPlot,
-    sprayDate: resolvedDate,
-    additionalItems: additionalItems.length > 0 ? additionalItems : undefined,
-    expiryFlagged,
-    confidence: needsCloudEscalation ? 'low' : 'medium',
-    needsCloudEscalation,
-    ambiguityNote,
-  };
-}
-
 async function runDirectChromeNano(prompt: string): Promise<string | null> {
   const g = globalThis as unknown as {
     LanguageModel?: ChromeLanguageModelGlobal;
@@ -518,7 +380,7 @@ export async function parseSprayEntryHybrid(
   }
 
   // Path 3: Deterministic offline fallback
-  const fb = deterministicParseFallback(rawInput, products, today);
+  const fb = parseNoteWithRules(rawInput, products, today);
   const telemetry: InferenceTelemetry = {
     route: 'DETERMINISTIC_FALLBACK',
     modelLabel: 'Offline Deterministic Extractor',

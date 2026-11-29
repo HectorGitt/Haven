@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mapModelOutput, matchLabelReading } from '../src/engine/extraction';
+import { extractPlot, mapModelOutput, matchLabelReading, parseNoteWithRules } from '../src/engine/extraction';
+import { HELD_OUT_CASES } from '../src/data/heldOutCases';
 import {
   computeSafetyIntervals,
   findMentionedProducts,
@@ -184,4 +185,41 @@ test('unknown or unreadable labels never become a product', () => {
   assert.equal(matchLabelReading(reading('Karate', '', false), DEFAULT_PRODUCTS).status, 'unreadable');
   // No typo tolerance on printed labels: a misread name must not drift onto a product.
   assert.equal(matchLabelReading(reading('Karote', ''), DEFAULT_PRODUCTS).status, 'unknown');
+});
+
+// The offline rules engine is what a budget phone with no signal runs.
+function scoreRules(cases: typeof BENCHMARK_CASES) {
+  const misses: string[] = [];
+  for (const tc of cases) {
+    const r = parseNoteWithRules(tc.input, DEFAULT_PRODUCTS, TODAY);
+    const want = daysAgo(-tc.expectedDateOffsetDays);
+    const fields = {
+      product: r.matchedProductId === tc.expectedProductId,
+      crop: r.crop === tc.expectedCrop,
+      plot: r.plot.toLowerCase() === tc.expectedPlot.toLowerCase(),
+      date: r.sprayDate === want,
+    };
+    const wrong = Object.entries(fields).filter(([, ok]) => !ok).map(([k]) => k);
+    if (wrong.length) misses.push(`${tc.id} (${wrong.join(', ')}): ${tc.input}`);
+  }
+  return misses;
+}
+
+test('offline rules read all four fields of every benchmark note', () => {
+  assert.deepEqual(scoreRules(BENCHMARK_CASES), []);
+});
+
+test('offline rules on notes written after them: only the unknown brand is missed', () => {
+  const misses = scoreRules(HELD_OUT_CASES);
+  assert.deepEqual(misses.map((m) => m.split(' ')[0]), ['ho-01']);
+  // And that note is sent on to the cloud rather than guessed.
+  const r = parseNoteWithRules(HELD_OUT_CASES[0].input, DEFAULT_PRODUCTS, TODAY);
+  assert.equal(r.matchedProductId, null);
+  assert.equal(r.needsCloudEscalation, true);
+});
+
+test('a lone lowercase letter is not a plot ID', () => {
+  assert.equal(extractPlot('sprayed karate on cowpea farm a week ago'), 'Farm');
+  assert.equal(extractPlot('Plot A this morning'), 'Plot A');
+  assert.equal(extractPlot('Used Ridomil on grapes at Hillside Vineyard 2 days ago'), 'Hillside Vineyard');
 });

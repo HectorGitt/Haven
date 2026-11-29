@@ -41,9 +41,11 @@ import {
   persistSprayRecord,
   removeSprayRecord,
   saveEscalationQueue,
+  initEscalationQueue,
   saveLocalRecords,
   loadLocalRecords,
 } from './services/storage';
+import { requestPersistentStorage } from './services/localDb';
 import type {
   ProductEntry,
   QueuedEscalationItem,
@@ -124,6 +126,7 @@ export function App() {
   }, []);
 
   const processingQueueRef = useRef(false);
+  const rerunQueueRef = useRef(false);
   const productsRef = useRef(products);
   productsRef.current = products;
 
@@ -136,8 +139,14 @@ export function App() {
     []
   );
 
-  const processOfflineEscalationQueue = useCallback(async () => {
-    if (processingQueueRef.current || !navigator.onLine) return;
+  const processOfflineEscalationQueue = useCallback(async (): Promise<void> => {
+    if (processingQueueRef.current) {
+      // A batch is running: look again when it ends, so a note queued meanwhile
+      // doesn't wait for the next reconnect.
+      rerunQueueRef.current = true;
+      return;
+    }
+    if (!navigator.onLine) return;
     const pending = loadEscalationQueue().filter((q) => q.status === 'queued_offline');
     if (pending.length === 0) return;
 
@@ -194,6 +203,14 @@ export function App() {
       }
     } finally {
       processingQueueRef.current = false;
+    }
+    if (rerunQueueRef.current) {
+      rerunQueueRef.current = false;
+      const attempted = new Set(pending.map((p) => p.id));
+      // Only notes this batch didn't try; ones that failed wait for the next reconnect.
+      if (loadEscalationQueue().some((q) => q.status === 'queued_offline' && !attempted.has(q.id))) {
+        void processOfflineEscalationQueue();
+      }
     }
 
     if (audited > 0) {
@@ -326,7 +343,11 @@ export function App() {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     void sendPendingRecords();
-    void processOfflineEscalationQueue();
+    void requestPersistentStorage();
+    void initEscalationQueue().then((q) => {
+      setEscalationQueue(q);
+      void processOfflineEscalationQueue();
+    });
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);

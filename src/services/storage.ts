@@ -8,6 +8,7 @@ import {
   deleteDoc,
 } from 'firebase/firestore';
 import { ensureGrowerUid, getFirebaseRuntime } from './firebase';
+import { idbGet, idbSet } from './localDb';
 import { makeQuickSyncHash } from './telemetry';
 import { DEFAULT_PRODUCTS } from '../data/products';
 import { addDaysIso, computeSafetyIntervals, formatIsoDate } from '../engine/safetyMath';
@@ -35,39 +36,65 @@ export function saveLocalRecords(records: SprayRecord[]): void {
   }
 }
 
-export function loadEscalationQueue(): QueuedEscalationItem[] {
+// The offline queue (notes and label photos saved with no signal) lives in IndexedDB,
+// which has room for photos; localStorage (~5 MB) filled up after a few. The functions
+// stay synchronous for callers: they work on an in-memory copy, and every change is
+// written through to IndexedDB. Older builds kept the queue in localStorage; it is
+// moved across once, on the first load.
+let queueCache: QueuedEscalationItem[] | null = null;
+
+function readLegacyQueue(): QueuedEscalationItem[] {
   try {
     const raw = localStorage.getItem(ESCALATION_QUEUE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as QueuedEscalationItem[];
+    const parsed = raw ? (JSON.parse(raw) as QueuedEscalationItem[]) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
+export function loadEscalationQueue(): QueuedEscalationItem[] {
+  if (!queueCache) queueCache = readLegacyQueue();
+  return queueCache;
+}
+
+/** Load the queue from IndexedDB (call once at start), merging any legacy copy. */
+export async function initEscalationQueue(): Promise<QueuedEscalationItem[]> {
+  const stored = (await idbGet<QueuedEscalationItem[]>(ESCALATION_QUEUE_KEY)) ?? [];
+  const byId = new Map(stored.map((q) => [q.id, q]));
+  for (const q of [...readLegacyQueue(), ...(queueCache ?? [])]) if (!byId.has(q.id)) byId.set(q.id, q);
+  queueCache = [...byId.values()];
+  if (await idbSet(ESCALATION_QUEUE_KEY, queueCache)) {
+    try {
+      localStorage.removeItem(ESCALATION_QUEUE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  return queueCache;
+}
+
 export function saveEscalationQueue(items: QueuedEscalationItem[]): void {
-  try {
-    localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(items));
-    return;
-  } catch {
-    // Most likely the phone's storage is full of label photos. Notes matter more than
-    // photos, so keep every note and drop the photos.
-  }
-  try {
-    const withoutPhotos = items.map((item) =>
-      item.labelPhoto
-        ? {
-            ...item,
-            labelPhoto: undefined,
-            labelNote: 'The label photo could not be kept: phone storage was full.',
-          }
-        : item
-    );
-    localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(withoutPhotos));
-  } catch (err) {
-    console.warn('[HarvestSafe] Could not save the offline queue:', err);
-  }
+  queueCache = items;
+  void idbSet(ESCALATION_QUEUE_KEY, items).then((ok) => {
+    if (ok) return;
+    // No IndexedDB (private mode, very old browser): fall back to localStorage, and if
+    // that is full, keep every note and drop the photos, since notes matter more.
+    try {
+      localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(items));
+    } catch {
+      try {
+        const withoutPhotos = items.map((item) =>
+          item.labelPhoto
+            ? { ...item, labelPhoto: undefined, labelNote: 'The label photo could not be kept: phone storage was full.' }
+            : item
+        );
+        localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(withoutPhotos));
+      } catch (err) {
+        console.warn('[HarvestSafe] Could not save the offline queue:', err);
+      }
+    }
+  });
 }
 
 const bySprayDateDesc = (a: SprayRecord, b: SprayRecord) => b.sprayDate.localeCompare(a.sprayDate);

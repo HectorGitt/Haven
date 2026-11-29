@@ -9,9 +9,10 @@ import {
   Loader2,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
-import { cropGlyph } from '../data/crops';
+import { CropIcon } from './CropIcon';
 import { diffDaysIso, formatDisplayDate, formatIsoDate } from '../engine/safetyMath';
 import { fetchLotPassport, type FetchPassportResult } from '../services/passport';
+import { MarketMark } from './MarketMark';
 
 interface Props {
   passportId: string;
@@ -111,7 +112,7 @@ function renderBody(result: FetchPassportResult | null, passportId: string) {
         )}
         <div>
           <span className="eyebrow">
-            {cropGlyph(p.crop)} {p.crop} · {p.plot}
+            <CropIcon crop={p.crop} /> {p.crop} · {p.plot}
           </span>
           <h1>
             {!ready
@@ -177,10 +178,10 @@ function renderBody(result: FetchPassportResult | null, passportId: string) {
             <dt>Markets</dt>
             <dd className="verify-markets">
               <span className={`badge ${p.euExportEligible ? 'badge-safe' : 'badge-restricted'}`}>
-                EU {p.euExportEligible ? '✓' : '✗'}
+                EU <MarketMark ok={p.euExportEligible} />
               </span>
               <span className={`badge ${p.usEpaEligible ? 'badge-safe' : 'badge-restricted'}`}>
-                US {p.usEpaEligible ? '✓' : '✗'}
+                US <MarketMark ok={p.usEpaEligible} />
               </span>
               {p.omriOrganicEligible && <span className="badge badge-organic">Organic inputs</span>}
             </dd>

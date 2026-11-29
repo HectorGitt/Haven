@@ -31,7 +31,7 @@ import {
   subscribeCoopLots,
   syncPlotsToCoopRoom,
 } from '../services/coop';
-import { cropGlyph } from '../data/crops';
+import { CropIcon } from './CropIcon';
 
 interface Props {
   userRecords: SprayRecord[];
@@ -487,7 +487,7 @@ export function CoopHub({ userRecords, products }: Props) {
                     )}
                   </strong>
                   <span>
-                    {cropGlyph(lot.crop)} {lot.plot} · {lot.crop} ·{' '}
+                    <CropIcon crop={lot.crop} /> {lot.plot} · {lot.crop} ·{' '}
                     {lot.estimatedKg.toLocaleString()} kg
                   </span>
                 </div>

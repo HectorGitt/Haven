@@ -29,7 +29,7 @@ import type {
 } from '../types';
 import { formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safetyMath';
 import { answerHarvestQuestionHybrid } from '../services/hybridAi';
-import { cropGlyph } from '../data/crops';
+import { CropIcon } from './CropIcon';
 import { RouteBadge } from './RouteBadge';
 import { FarmYardGrid, HarvestCalendarView, formatReiCountdown } from './FarmYardView';
 
@@ -265,7 +265,7 @@ export function FarmHome({
                   </div>
                   <div className="timeline-main">
                     <span className="timeline-title">
-                      {r.productName.split(' (')[0]} on {cropGlyph(r.crop)} {r.crop}
+                      {r.productName.split(' (')[0]} on <CropIcon crop={r.crop} /> {r.crop}
                     </span>
                     <span className="timeline-sub">
                       {r.plot}
@@ -378,7 +378,7 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
         <div className="plot-title">
           <h3 className="plot-name">{plot.plot}</h3>
           <span className="plot-crop">
-            <span aria-hidden="true">{cropGlyph(plot.crop)}</span>
+            <span aria-hidden="true"><CropIcon crop={plot.crop} /></span>
             {plot.crop} · {plot.plotAreaHa.toFixed(1)} ha
           </span>
         </div>

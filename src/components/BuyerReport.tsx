@@ -12,9 +12,10 @@ import {
   sha256Hex,
   type PublishedLot,
 } from '../services/passport';
-import { cropGlyph } from '../data/crops';
+import { CropIcon } from './CropIcon';
 import { RouteBadge } from './RouteBadge';
 import { QrStamp } from './QrStamp';
+import { MarketMark } from './MarketMark';
 
 interface Props {
   records: SprayRecord[];
@@ -246,7 +247,7 @@ export function BuyerReport({ records, region, isOnline }: Props) {
                       <td>
                         <strong>{s.plot}</strong>
                         <span className="sub">
-                          {cropGlyph(s.crop)} {s.crop}
+                          <CropIcon crop={s.crop} /> {s.crop}
                         </span>
                       </td>
                       <td>
@@ -258,10 +259,10 @@ export function BuyerReport({ records, region, isOnline }: Props) {
                       </td>
                       <td>
                         <span className={`badge ${s.euExportEligible ? 'badge-safe' : 'badge-restricted'}`}>
-                          EU {s.euExportEligible ? '✓' : '✗'}
+                          EU <MarketMark ok={s.euExportEligible} />
                         </span>{' '}
                         <span className={`badge ${s.usEpaEligible ? 'badge-safe' : 'badge-restricted'}`}>
-                          US {s.usEpaEligible ? '✓' : '✗'}
+                          US <MarketMark ok={s.usEpaEligible} />
                         </span>
                       </td>
                       <td>
@@ -293,7 +294,7 @@ export function BuyerReport({ records, region, isOnline }: Props) {
                       <div className="lot-label-text">
                         <code>{lot.lotCode}</code>
                         <strong>
-                          {cropGlyph(s.crop)} {s.plot}
+                          <CropIcon crop={s.crop} /> {s.plot}
                         </strong>
                         <span className="muted">Safe from {formatDisplayDate(s.safeHarvestDate)}</span>
                         <a href={lot.url} target="_blank" rel="noreferrer" className="no-print">

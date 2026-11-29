@@ -1,7 +1,7 @@
 import { CloudUpload, CheckCircle2, X, AlertTriangle } from 'lucide-react';
 import type { ProductEntry, QueuedEscalationItem } from '../types';
 import { computeSafetyIntervals, formatDisplayDate } from '../engine/safetyMath';
-import { cropGlyph } from '../data/crops';
+import { CropIcon } from './CropIcon';
 
 interface Props {
   queue: QueuedEscalationItem[];
@@ -50,7 +50,7 @@ export function ReviewQueue({ queue, products, onConfirm, onDiscard }: Props) {
                   <div className="review-fields">
                     <strong>
                       {prod ? prod.commonBrands[0] : item.productText || 'Unknown product'} on{' '}
-                      {cropGlyph(item.crop)} {item.crop}
+                      <CropIcon crop={item.crop} /> {item.crop}
                     </strong>
                     <span>
                       {item.plot} · sprayed {formatDisplayDate(item.sprayDate)}

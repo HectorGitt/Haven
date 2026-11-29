@@ -2801,7 +2801,25 @@ button.status-chip:hover {
 }
 
 .yard-crop-icon {
-  font-size: 1.3rem;
+  display: inline-flex;
+  color: var(--leaf);
+}
+
+/* Crop icons sit on the text baseline wherever they appear inline. */
+.crop-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: -0.18em;
+}
+
+.plot-crop .crop-icon {
+  color: var(--leaf);
+}
+
+/* EU / US market marks: a check or a cross instead of a ✓ / ✗ character. */
+.market-mark {
+  display: inline-block;
+  vertical-align: -0.12em;
 }
 
 .yard-area {

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import type { PlotSafetySummary } from '../types';
 import { addDaysIso, formatDisplayDate, formatIsoDate } from '../engine/safetyMath';
-import { cropGlyph } from '../data/crops';
+import { CropIcon } from './CropIcon';
 
 interface YardProps {
   plots: PlotSafetySummary[];
@@ -74,7 +74,7 @@ export function FarmYardGrid({ plots }: YardProps) {
               <div className="yard-furrows" aria-hidden="true" />
               <div className="yard-tile-top">
                 <span className="yard-crop-icon" aria-hidden="true">
-                  {cropGlyph(p.crop)}
+                  <CropIcon crop={p.crop} size={22} />
                 </span>
                 <span className="yard-area">{p.plotAreaHa.toFixed(1)} ha</span>
               </div>
@@ -117,7 +117,7 @@ export function FarmYardGrid({ plots }: YardProps) {
           <div className="yard-inspector-head">
             <div>
               <strong>
-                {cropGlyph(selected.crop)} {selected.plot} · {selected.crop} (
+                <CropIcon crop={selected.crop} /> {selected.plot} · {selected.crop} (
                 {selected.plotAreaHa.toFixed(1)} ha)
               </strong>
               <span className="small muted" style={{ display: 'block', marginTop: 2 }}>
@@ -207,7 +207,7 @@ export function HarvestCalendarView({ plots }: YardProps) {
           <strong>Ready to pick today:</strong>
           {readyNow.map((p) => (
             <span key={`${p.plot}-${p.crop}`} className="badge badge-safe">
-              {cropGlyph(p.crop)} {p.plot} ({p.crop})
+              <CropIcon crop={p.crop} /> {p.plot} ({p.crop})
             </span>
           ))}
         </div>
@@ -235,7 +235,7 @@ export function HarvestCalendarView({ plots }: YardProps) {
                     className={`cal-event ${u.restrictedWarning ? 'is-alert' : 'is-safe'}`}
                     title={`${u.plot} (${u.crop}) clears PHI on ${formatDisplayDate(day.iso)}`}
                   >
-                    {cropGlyph(u.crop)} {u.plot}
+                    <CropIcon crop={u.crop} /> {u.plot}
                   </span>
                 ))}
               </div>

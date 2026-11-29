@@ -44,6 +44,7 @@ import {
   normalizeCropName,
 } from '../engine/safetyMath';
 import { RouteBadge } from './RouteBadge';
+import { MarketMark } from './MarketMark';
 
 interface Props {
   products: ProductEntry[];
@@ -802,8 +803,8 @@ export function SprayLogger({
                     <div className="verdict-metric">
                       <span>Export</span>
                       <strong>
-                        {matchedProduct.markets.euExportAllowed ? 'EU ✓' : 'EU ✗'}{' '}
-                        {matchedProduct.markets.usEpaAllowed ? 'US ✓' : 'US ✗'}
+                        EU <MarketMark ok={matchedProduct.markets.euExportAllowed} />{' '}
+                        US <MarketMark ok={matchedProduct.markets.usEpaAllowed} />
                       </strong>
                     </div>
                   </div>

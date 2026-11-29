@@ -20,6 +20,7 @@ import { getFirebaseRuntime } from '../services/firebase';
 import type { NanoCapabilities } from '../services/hybridAi';
 import type { ProductEntry, QueuedEscalationItem, RegionPack } from '../types';
 import { TestHarness } from './TestHarness';
+import { MarketMark } from './MarketMark';
 
 interface Props {
   products: ProductEntry[];
@@ -311,14 +312,14 @@ export function UnderTheHood({
                         p.markets.euExportAllowed ? 'badge-safe' : 'badge-restricted'
                       }`}
                     >
-                      EU {p.markets.euExportAllowed ? '✓' : '✗'}
+                      EU <MarketMark ok={p.markets.euExportAllowed} />
                     </span>{' '}
                     <span
                       className={`badge ${
                         p.markets.usEpaAllowed ? 'badge-safe' : 'badge-restricted'
                       }`}
                     >
-                      US {p.markets.usEpaAllowed ? '✓' : '✗'}
+                      US <MarketMark ok={p.markets.usEpaAllowed} />
                     </span>
                     {p.markets.omriOrganic && (
                       <>

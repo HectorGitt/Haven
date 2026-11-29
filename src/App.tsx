@@ -41,6 +41,7 @@ import {
   removeSprayRecord,
   saveEscalationQueue,
   saveLocalRecords,
+  loadLocalRecords,
 } from './services/storage';
 import type {
   ProductEntry,
@@ -80,7 +81,9 @@ export function App() {
   const [productSource, setProductSource] = useState<'remote_config' | 'bundled_default'>(
     'bundled_default'
   );
-  const [records, setRecords] = useState<SprayRecord[]>([]);
+  // Start from the copy saved on this phone so the first frame already shows the farm,
+  // instead of flashing the empty welcome screen until the (network) load finishes.
+  const [records, setRecords] = useState<SprayRecord[]>(() => loadLocalRecords());
   const [escalationQueue, setEscalationQueue] = useState<QueuedEscalationItem[]>(() =>
     loadEscalationQueue()
   );

@@ -12,7 +12,7 @@ const { initializeApp, getApps } = requireFn('firebase-admin/app');
 const { getFirestore } = requireFn('firebase-admin/firestore');
 
 const PORT = 4174;
-const URL = `http://127.0.0.1:${PORT}/`;
+const APP_URL = `http://127.0.0.1:${PORT}/`;
 let server;
 let browser;
 
@@ -25,7 +25,7 @@ before(async () => {
   });
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(URL)).ok) break;
+      if ((await fetch(APP_URL)).ok) break;
     } catch {
       // not up yet
     }
@@ -44,7 +44,7 @@ test('the label table is live from Firestore, and a correction reaches an open p
   await refreshCuratedLabels({ db });
 
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-  await page.goto(URL);
+  await page.goto(APP_URL);
   await page.locator('.nav').getByRole('button', { name: 'Under the hood' }).click();
   await page.getByText('Live from Firestore').waitFor({ timeout: 30000 });
 

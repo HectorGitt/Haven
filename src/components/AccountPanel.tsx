@@ -220,13 +220,7 @@ export function AccountPanel({ open, account, isOnline, onClose, onAccountChange
       {!done && (
         <details className="account-data">
           <summary>Your data</summary>
-          <p className="small muted">
-            Download everything Haven holds for you, or delete it all. See the{' '}
-            <a href="/privacy" target="_blank" rel="noreferrer">
-              privacy policy
-            </a>
-            .
-          </p>
+          <p className="small muted">Download everything Haven holds for you, or delete it all.</p>
           <button
             type="button"
             className="btn btn-sm btn-secondary"

@@ -446,9 +446,9 @@ function PlotCard({ plot }: { plot: PlotSafetySummary }) {
       )}
 
       {plot.restrictedWarning && (
-        <p className="plot-warning" title={plot.restrictedWarning}>
-          {plot.restrictedWarning}
-        </p>
+        <div className="plot-warning" title={plot.restrictedWarning}>
+          <p className="plot-warning-text">{plot.restrictedWarning}</p>
+        </div>
       )}
     </article>
   );

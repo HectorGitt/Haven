@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types, tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Cloud Functions tests
+        run: |
+          npm ci --prefix functions
+          npm run test:functions
+      # Builds without Firebase config: proves the app compiles and the service worker
+      # precache is injected. Deploy jobs build again with the real config.
+      - run: npm run build
+
+  rules:
+    name: Security rules and emulator tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm ci --prefix functions
+      - name: Rules tests against the Firestore emulator
+        run: npx -y firebase-tools@15 emulators:exec --only firestore --project demo-haven "npm run test:rules"
+      - name: Account deletion against the Firestore and Auth emulators
+        run: npx -y firebase-tools@15 emulators:exec --only firestore,auth --project demo-haven "npm run test:emulator"

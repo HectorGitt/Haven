@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test:functions": "node --test functions/harvest.test.js functions/limits.test.js",
-    "test:rules": "tsx --test tests/rules/*.test.ts"
+    "test:rules": "tsx --test tests/rules/*.test.ts",
+    "test:emulator": "node --test functions/account.emulator.test.js"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.0",

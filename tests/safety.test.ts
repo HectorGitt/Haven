@@ -108,6 +108,18 @@ const nanoCases: {
     want: { product: null, date: daysAgo(1), escalate: true },
   },
   {
+    // Nano flagged this one-product note as "more than one spray" in testing.
+    note: 'Sprayed Karate on the tomatoes yesterday, North Block.',
+    nano: { productText: 'Karate', crop: 'tomato', plot: 'North Block', sprayDate: daysAgo(1), multipleProductsOrAmbiguous: true },
+    want: { product: 'lambda-cyhalothrin', date: daysAgo(1), escalate: false },
+  },
+  {
+    // ...but a joining word keeps Nano's flag: the second product may not be in the table.
+    note: 'Sprayed Karate with Cypercot on the tomatoes yesterday.',
+    nano: { productText: 'Karate', crop: 'tomato', plot: 'Main Plot', sprayDate: daysAgo(1), multipleProductsOrAmbiguous: true },
+    want: { product: 'lambda-cyhalothrin', date: daysAgo(1), escalate: true },
+  },
+  {
     note: 'Applied Lorsban on apples at Old Orchard 10 days ago and Gramoxone along the fence rows.',
     nano: { productText: 'Lorsban', crop: 'apple', plot: 'Old Orchard', sprayDate: '-1', multipleProductsOrAmbiguous: false },
     want: { product: 'chlorpyrifos', date: daysAgo(10), escalate: true },

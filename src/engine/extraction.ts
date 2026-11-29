@@ -60,6 +60,9 @@ export function detectLanguage(text: string): string {
   return 'en';
 }
 
+/** Words that can join a second product or plot in a note (English, Spanish, French, Portuguese). */
+const SECOND_ITEM_LINK = /\b(and|plus|then|also|with|mix|mixed|mixing|y|con|luego|et|avec|puis|e|com|depois)\b|&|\+/i;
+
 export const EXPIRY_PATTERN =
   /\b(expired|expiry|out of date|exp\s*202[0-5]|vencid[oa]|caducad[oa]|périmé)\b/i;
 
@@ -123,9 +126,20 @@ export function mapModelOutput(
     })
     .filter((x) => Boolean(x.matchedProductId || x.productText));
 
-  const multipleNamed = findMentionedProducts(rawInput, products).length > 1;
+  const mentioned = findMentionedProducts(rawInput, products);
+  const multipleNamed = mentioned.length > 1;
+  // Nano sets its "more than one spray" flag on plain one-product notes too. On the device,
+  // code overrules it only when the note names exactly the one product that matched and has
+  // no word that could join a second one; anything else still goes to the cloud.
+  const nanoFlagOverruled =
+    onDevice &&
+    matched !== null &&
+    mentioned.length === 1 &&
+    mentioned[0].id === matched.id &&
+    !SECOND_ITEM_LINK.test(rawInput);
+  const modelFlag = Boolean(obj.multipleProductsOrAmbiguous) && !nanoFlagOverruled;
   const multiOrAmbig =
-    Boolean(obj.multipleProductsOrAmbiguous) ||
+    modelFlag ||
     additionalItems.length > 0 ||
     multipleNamed ||
     !matched;
@@ -146,7 +160,7 @@ export function mapModelOutput(
       ? "Haven couldn't find this product in the label table. Check the name on the label."
       : multipleNamed
         ? 'This note mentions more than one product.'
-        : obj.multipleProductsOrAmbiguous
+        : modelFlag
           ? 'Gemini Nano thinks this note may cover more than one spray.'
           : undefined;
 

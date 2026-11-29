@@ -21,3 +21,6 @@ ui-debug.log*
 .DS_Store
 Thumbs.db
 *.local
+
+# Local Claude Code / editor tooling
+.claude/

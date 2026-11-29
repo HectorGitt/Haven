@@ -484,6 +484,29 @@ export function SprayLogger({
                 </div>
               )}
 
+              {!draft.needsCloudEscalation && pendingPhoto && !isOnline && (
+                <div className="alert alert-info">
+                  <Clock size={18} />
+                  <div className="alert-body">
+                    <span>
+                      <strong>Your label photo is still waiting.</strong> Save the note with it and
+                      the label will confirm the product when you have signal. Or confirm below to
+                      save now without the photo.
+                    </span>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={handleQueueForOnlineAudit}
+                      >
+                        <Clock size={14} />
+                        Save with the photo, check when I have signal
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="draft-grid">
                 <label className="field">
                   <span>Product</span>
@@ -614,7 +637,9 @@ export function SprayLogger({
                     ? 'Saving…'
                     : entryCount > 1
                       ? `Confirm ${entryCount} entries`
-                      : 'Confirm & save'}
+                      : pendingPhoto
+                        ? 'Save without the photo'
+                        : 'Confirm & save'}
                 </button>
               </div>
             </div>

@@ -3602,3 +3602,83 @@ button.status-chip:hover {
 @media (prefers-reduced-motion: reduce) {
   .label-photo.is-scanning::after { animation: none; top: 50%; }
 }
+
+/* Account: save the diary to Google or a phone number */
+.account-dialog {
+  width: min(480px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: inherit;
+  padding: 22px 24px 24px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+}
+.account-dialog::backdrop {
+  background: rgba(12, 20, 15, 0.5);
+}
+.account-dialog > * + * {
+  margin-top: 14px;
+}
+.account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.account-head h2 {
+  font-size: 1.35rem;
+}
+.account-google {
+  width: 100%;
+  justify-content: center;
+}
+.account-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted, #6b7a70);
+  font-size: 0.85rem;
+}
+.account-or::before,
+.account-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.account-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.account-grow {
+  flex: 1;
+  min-width: 0;
+}
+.account-warn {
+  color: #9a5b00;
+}
+.account-error {
+  color: #b3261e;
+}
+.account-signout {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.account-signout > * + * {
+  margin-top: 10px;
+}
+.account-chip {
+  max-width: 180px;
+}
+.account-chip .chip-label-long {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .account-chip .chip-label-short {
+    display: none;
+  }
+  .account-chip {
+    padding-inline: 9px;
+  }
+}

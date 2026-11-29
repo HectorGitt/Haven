@@ -46,7 +46,9 @@ export function remindersOn(): boolean {
 }
 
 /** Ask permission, get this device's push token and register it with its time zone. */
-export async function enableReminders(): Promise<{ ok: true } | { ok: false; reason: string }> {
+export async function enableReminders(
+  opts: { confirm?: boolean } = {}
+): Promise<{ ok: true } | { ok: false; reason: string }> {
   const rt = getFirebaseRuntime();
   if (!rt.app || !rt.db) return { ok: false, reason: 'This build is not connected to Firebase.' };
   const reg = await appServiceWorker();
@@ -72,9 +74,11 @@ export async function enableReminders(): Promise<{ ok: true } | { ok: false; rea
     });
     localStorage.setItem(STATE_KEY, deviceId);
     // One notification straight away, so the farmer sees it works on this phone.
-    await httpsCallable(getFunctions(rt.app, 'europe-west1'), 'confirmReminders')({}).catch((err) =>
-      console.warn('[HarvestSafe] Confirmation notification not sent:', err)
-    );
+    if (opts.confirm !== false) {
+      await httpsCallable(getFunctions(rt.app, 'europe-west1'), 'confirmReminders')({}).catch((err) =>
+        console.warn('[HarvestSafe] Confirmation notification not sent:', err)
+      );
+    }
     return { ok: true };
   } catch (err) {
     console.warn('[HarvestSafe] Reminder setup failed:', err);

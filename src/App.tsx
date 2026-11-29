@@ -11,8 +11,14 @@ import {
   Globe,
   CheckCircle2,
   X,
+  UserRound,
+  CloudOff,
   type LucideIcon,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { AccountPanel } from './components/AccountPanel';
+import { describeAccount, type AccountInfo } from './services/account';
+import { enableReminders, remindersOn } from './services/notify';
 import { DEFAULT_PRODUCTS } from './data/products';
 import { REGION_LIST, REGION_PACKS } from './data/regions';
 import { getFirebaseRuntime, syncRemoteConfigProducts } from './services/firebase';
@@ -91,6 +97,17 @@ export function App() {
     loadEscalationQueue()
   );
   const [syncBanner, setSyncBanner] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountInfo>(() =>
+    describeAccount(getFirebaseRuntime().auth?.currentUser)
+  );
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [saveNudgeDismissed, setSaveNudgeDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem('haven_save_nudge_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [nanoCap, setNanoCap] = useState<NanoCapabilities>({
     status: 'unavailable',
     apiVariant: 'none',
@@ -325,6 +342,22 @@ export function App() {
     });
   }, []);
 
+  useEffect(() => {
+    const auth = getFirebaseRuntime().auth;
+    if (!auth) return;
+    return onAuthStateChanged(auth, (user) => setAccount(describeAccount(user)));
+  }, []);
+
+  // After linking or switching accounts: reload the diary and shelf from the account,
+  // and re-register this phone for reminders under it.
+  const handleAccountChanged = useCallback(async () => {
+    setAccount(describeAccount(getFirebaseRuntime().auth?.currentUser));
+    const [fetched, shelf] = await Promise.all([fetchAllRecords(), fetchShelfProducts()]);
+    setRecords(fetched);
+    setShelfRecords(shelf);
+    if (remindersOn()) void enableReminders({ confirm: false });
+  }, []);
+
   // Send records that never reached the server (first use with no signal, failed writes).
   const sendPendingRecords = useCallback(async () => {
     const sent = await syncPendingRecords();
@@ -516,10 +549,60 @@ export function App() {
                 <span className="chip-label-short">{engine.short}</span>
               </button>
             )}
+
+            {firebaseRt.configured && (
+              <button
+                type="button"
+                className="status-chip account-chip"
+                onClick={() => setAccountOpen(true)}
+                title={
+                  account.anonymous
+                    ? 'Your diary is only on this phone. Save it to an account.'
+                    : `Signed in as ${account.label}`
+                }
+              >
+                {account.anonymous ? <CloudOff size={14} /> : <UserRound size={14} />}
+                <span className="chip-label-long">
+                  {account.anonymous ? 'Save your diary' : account.label}
+                </span>
+                <span className="chip-label-short">{account.anonymous ? 'Save' : 'Account'}</span>
+              </button>
+            )}
           </div>
         </header>
 
         <main className="content">
+          {account.anonymous &&
+            !saveNudgeDismissed &&
+            activeTab === 'farm' &&
+            firebaseRt.configured &&
+            records.some((r) => r.syncStatus !== 'local_only') && (
+              <div className="banner no-print" role="status">
+                <CloudOff size={18} />
+                <span>
+                  Your diary is only on this phone. Save it to your Google account or phone
+                  number so it's safe if the phone is lost.
+                </span>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setAccountOpen(true)}>
+                  Save it
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-icon"
+                  onClick={() => {
+                    setSaveNudgeDismissed(true);
+                    try {
+                      sessionStorage.setItem('haven_save_nudge_dismissed', '1');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  aria-label="Not now"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )}
           {syncBanner && (
             <div className="banner no-print" role="status">
               <CheckCircle2 size={18} />
@@ -601,6 +684,14 @@ export function App() {
           )}
         </main>
       </div>
+
+      <AccountPanel
+        open={accountOpen}
+        account={account}
+        isOnline={isOnline}
+        onClose={() => setAccountOpen(false)}
+        onAccountChanged={() => void handleAccountChanged()}
+      />
 
       <nav className="bottom-nav no-print" aria-label="Main">
         {NAV.map((n) => {

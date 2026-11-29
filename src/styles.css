@@ -3696,3 +3696,32 @@ button.status-chip:hover {
 .crash h1 {
   font-size: 1.6rem;
 }
+
+.account-data {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.account-data > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.account-data > * + * {
+  margin-top: 10px;
+}
+.account-delete {
+  border: 1px solid #e8c4bf;
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  background: #fdf3f1;
+}
+.account-delete > * + * {
+  margin-top: 8px;
+}
+.btn-danger {
+  background: #b3261e;
+  color: #fff;
+  border-color: #b3261e;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #93201a;
+}

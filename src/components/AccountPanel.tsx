@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, LogOut, Phone, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Download, LogOut, Phone, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { ConfirmationResult } from 'firebase/auth';
 import {
   confirmPhoneCode,
+  deleteMyAccount,
+  exportMyData,
   linkWithGoogle,
   sendPhoneCode,
   signOutAndClear,
@@ -33,6 +35,7 @@ export function AccountPanel({ open, account, isOnline, onClose, onAccountChange
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [deleteWord, setDeleteWord] = useState('');
 
   useEffect(() => {
     const d = ref.current;
@@ -212,6 +215,68 @@ export function AccountPanel({ open, account, isOnline, onClose, onAccountChange
             </button>
           </div>
         </>
+      )}
+
+      {!done && (
+        <details className="account-data">
+          <summary>Your data</summary>
+          <p className="small muted">
+            Download everything Haven holds for you, or delete it all. See the{' '}
+            <a href="/privacy" target="_blank" rel="noreferrer">
+              privacy policy
+            </a>
+            .
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const blob = await exportMyData();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `haven-diary-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+              })
+            }
+          >
+            <Download size={14} /> Download my data
+          </button>
+
+          <div className="account-delete">
+            <p className="small">
+              <strong>Delete my account and data.</strong> Removes your diary, Farm Shelf,
+              reminders, crate passports and co-op entries from Haven for good. This can't be
+              undone. Type <strong>DELETE</strong> to confirm.
+            </p>
+            <div className="account-row">
+              <input
+                className="input account-grow"
+                aria-label="Type DELETE to confirm"
+                value={deleteWord}
+                onChange={(e) => setDeleteWord(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={busy || !isOnline || deleteWord.trim() !== 'DELETE'}
+                onClick={() =>
+                  void run(async () => {
+                    const res = await deleteMyAccount();
+                    if (res.ok) window.location.reload();
+                    else setError(res.reason);
+                  })
+                }
+              >
+                <Trash2 size={14} /> Delete everything
+              </button>
+            </div>
+            {!isOnline && <p className="small account-warn">Needs signal.</p>}
+          </div>
+        </details>
       )}
 
       {error && (

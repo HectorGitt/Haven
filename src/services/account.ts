@@ -21,8 +21,14 @@ import {
 } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { getFirebaseRuntime } from './firebase';
-import { loadLocalRecords, saveLocalRecords, syncPendingRecords } from './storage';
-import { loadLocalShelfProducts } from './shelf';
+import {
+  fetchAllRecords,
+  loadEscalationQueue,
+  loadLocalRecords,
+  saveLocalRecords,
+  syncPendingRecords,
+} from './storage';
+import { fetchShelfProducts, loadLocalShelfProducts } from './shelf';
 
 export interface AccountInfo {
   signedIn: boolean;
@@ -150,6 +156,50 @@ export async function confirmPhoneCode(confirmation: ConfirmationResult, code: s
       }
     }
     return { ok: false, reason: friendly(err) };
+  }
+}
+
+/**
+ * "Download my data": the grower's diary, shelf and offline notes as one JSON file, read
+ * from their account (and this phone, for anything not yet sent). Label photos are left
+ * out to keep the file small; the note says so.
+ */
+export async function exportMyData(): Promise<Blob> {
+  const user = getFirebaseRuntime().auth?.currentUser;
+  const [records, shelf] = await Promise.all([fetchAllRecords(), fetchShelfProducts()]);
+  const queue = loadEscalationQueue().map((q) => ({ ...q, labelPhoto: q.labelPhoto ? '(photo not included)' : undefined }));
+  const data = {
+    exportedAt: new Date().toISOString(),
+    app: 'Haven spray diary',
+    account: user
+      ? { uid: user.uid, anonymous: user.isAnonymous, email: user.email, phoneNumber: user.phoneNumber }
+      : null,
+    sprayRecords: records.filter((r) => r.syncStatus !== 'local_only'),
+    farmShelf: shelf,
+    offlineNotes: queue,
+  };
+  return new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+}
+
+/**
+ * "Delete my account and data": the deleteMyAccount function removes everything on the
+ * server (diary, shelf, devices, passports, co-op lots, the sign-in account); then this
+ * phone's copy is cleared. Needs signal, so it can't half-finish.
+ */
+export async function deleteMyAccount(): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const rt = getFirebaseRuntime();
+  if (!rt.app || !navigator.onLine) return { ok: false, reason: 'Needs signal to delete your account.' };
+  try {
+    const { getFunctions, httpsCallable } = await import('firebase/functions');
+    await httpsCallable(getFunctions(rt.app, 'europe-west1'), 'deleteMyAccount')({ confirm: 'DELETE' });
+    await signOutAndClear();
+    return { ok: true };
+  } catch (err) {
+    console.warn('[Haven] Account deletion failed:', err);
+    return {
+      ok: false,
+      reason: 'Deleting did not finish. Some data may already be gone; try again to complete it.',
+    };
   }
 }
 

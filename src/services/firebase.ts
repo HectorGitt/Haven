@@ -3,6 +3,7 @@ import {
   getAuth,
   signInAnonymously,
   onAuthStateChanged,
+  connectAuthEmulator,
   type Auth,
 } from 'firebase/auth';
 import {
@@ -14,6 +15,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  connectFirestoreEmulator,
   type Firestore,
 } from 'firebase/firestore';
 import {
@@ -81,8 +83,16 @@ export function getFirebaseRuntime(): FirebaseRuntime {
     console.warn('[Haven] Auth init warning:', err);
   }
 
+  // End-to-end tests build the app against the local Auth and Firestore emulators.
+  const useEmulators = metaEnv.VITE_USE_EMULATORS === 'true';
+  if (useEmulators && auth) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  }
+
   let appCheck: AppCheck | null = null;
   try {
+    // App Check can't attest against emulators, so it is off in emulator builds.
+    if (useEmulators) throw new Error('App Check is off when using emulators.');
     const debugMode = metaEnv.VITE_FIREBASE_APPCHECK_DEBUG === 'true';
     if (debugMode && typeof self !== 'undefined') {
       const registeredToken = metaEnv.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
@@ -110,6 +120,7 @@ export function getFirebaseRuntime(): FirebaseRuntime {
         tabManager: persistentMultipleTabManager(),
       }),
     });
+    if (useEmulators) connectFirestoreEmulator(db, '127.0.0.1', 8080);
   } catch (err) {
     console.warn('[Haven] Firestore offline persistence init warning:', err);
   }

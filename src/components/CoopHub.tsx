@@ -23,14 +23,22 @@ import type {
 import { addDaysIso, formatDisplayDate, formatIsoDate, summarizePlots } from '../engine/safetyMath';
 import { makeQuickSyncHash } from '../services/telemetry';
 import {
+  ensureMembership,
   generateCoopCode,
   joinOrCreateCoopRoom,
+  leaveCoopRoom,
   loadCoopSession,
   normalizeCoopCode,
+  removeMember,
   saveCoopSession,
+  setMemberRole,
   subscribeCoopLots,
+  subscribeCoopMembers,
   syncPlotsToCoopRoom,
+  type CoopMember,
+  type CoopRole,
 } from '../services/coop';
+import { getFirebaseRuntime } from '../services/firebase';
 import { CropIcon } from './CropIcon';
 
 interface Props {
@@ -138,6 +146,8 @@ export function CoopHub({ userRecords, products }: Props) {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [members, setMembers] = useState<CoopMember[]>([]);
+  const [myRole, setMyRole] = useState<CoopRole | null>(null);
 
   const userPlots = useMemo(
     () => summarizePlots(userRecords, formatIsoDate(new Date()), products),
@@ -156,10 +166,29 @@ export function CoopHub({ userRecords, products }: Props) {
       setLiveLots([]);
       return;
     }
-    return subscribeCoopLots(session.code, (lots, src) => {
-      setLiveLots(lots);
-      setLiveMode(src);
+    // Only members can read a room's lots: make sure this grower is one first.
+    let unsubLots: (() => void) | null = null;
+    let unsubMembers: (() => void) | null = null;
+    let cancelled = false;
+    void ensureMembership(session).then((role) => {
+      if (cancelled) return;
+      setMyRole(role);
+      unsubLots = subscribeCoopLots(session.code, (lots, src) => {
+        setLiveLots(lots);
+        setLiveMode(src);
+      });
+      unsubMembers = subscribeCoopMembers(session.code, (list) => {
+        setMembers(list);
+        const uid = getFirebaseRuntime().auth?.currentUser?.uid;
+        const me = list.find((m) => m.uid === uid);
+        if (me) setMyRole(me.role);
+      });
     });
+    return () => {
+      cancelled = true;
+      unsubLots?.();
+      unsubMembers?.();
+    };
   }, [session]);
 
   async function handleJoinOrCreate(codeToUse: string, customCoopName?: string) {
@@ -183,10 +212,13 @@ export function CoopHub({ userRecords, products }: Props) {
     }
   }
 
-  function handleLeaveRoom() {
+  async function handleLeaveRoom() {
+    if (session) await leaveCoopRoom(session.code);
     saveCoopSession(null);
     setSession(null);
     setLiveLots([]);
+    setMembers([]);
+    setMyRole(null);
     setShowSamples(true);
   }
 
@@ -291,7 +323,7 @@ export function CoopHub({ userRecords, products }: Props) {
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={handleLeaveRoom}
+                onClick={() => void handleLeaveRoom()}
                 title="Leave this Co-op room"
               >
                 <LogOut size={14} />
@@ -299,7 +331,16 @@ export function CoopHub({ userRecords, products }: Props) {
               </button>
             </div>
           </div>
-        ) : (
+        ) : null}
+        {session && members.length > 0 && (
+          <CoopMembers
+            code={session.code}
+            members={members}
+            myRole={myRole}
+            myUid={getFirebaseRuntime().auth?.currentUser?.uid ?? null}
+          />
+        )}
+        {session ? null : (
           <div>
             <div className="card-head" style={{ marginBottom: 14 }}>
               <div>
@@ -535,5 +576,101 @@ export function CoopHub({ userRecords, products }: Props) {
         )}
       </section>
     </>
+  );
+}
+
+const ROLE_LABEL: Record<CoopRole, string> = {
+  manager: 'Manager',
+  grower: 'Grower',
+  inspector: 'Inspector',
+};
+
+const ROLE_HINT: Record<CoopRole, string> = {
+  manager: 'Runs the room: renames it, changes roles, removes members',
+  grower: 'Shares their own plots',
+  inspector: 'Sees every lot, shares nothing (packhouse, buyer, auditor)',
+};
+
+/** Who is in the room. Managers can change roles and remove members. */
+function CoopMembers({
+  code,
+  members,
+  myRole,
+  myUid,
+}: {
+  code: string;
+  members: CoopMember[];
+  myRole: CoopRole | null;
+  myUid: string | null;
+}) {
+  const [busyUid, setBusyUid] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const isManager = myRole === 'manager';
+
+  async function act(uid: string, fn: () => Promise<void>) {
+    setBusyUid(uid);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      console.warn('[Haven] Member change failed:', err);
+      setError('That change did not go through. Check your signal and try again.');
+    } finally {
+      setBusyUid(null);
+    }
+  }
+
+  return (
+    <div className="coop-members">
+      <p className="eyebrow">
+        Members · {members.length}
+        {myRole && <> · you are {ROLE_LABEL[myRole].toLowerCase()}</>}
+      </p>
+      <ul>
+        {members.map((m) => (
+          <li key={m.uid}>
+            <span className="coop-member-name">
+              {m.growerName}
+              {m.uid === myUid && <span className="muted"> (you)</span>}
+            </span>
+            {isManager && m.uid !== myUid ? (
+              <span className="coop-member-actions">
+                <select
+                  className="select select-sm"
+                  aria-label={`Role for ${m.growerName}`}
+                  value={m.role}
+                  disabled={busyUid === m.uid}
+                  onChange={(e) => void act(m.uid, () => setMemberRole(code, m.uid, e.target.value as CoopRole))}
+                >
+                  {(Object.keys(ROLE_LABEL) as CoopRole[]).map((r) => (
+                    <option key={r} value={r} title={ROLE_HINT[r]}>
+                      {ROLE_LABEL[r]}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busyUid === m.uid}
+                  onClick={() => void act(m.uid, () => removeMember(code, m.uid))}
+                  aria-label={`Remove ${m.growerName} from the room`}
+                >
+                  Remove
+                </button>
+              </span>
+            ) : (
+              <span className={`badge role-${m.role}`} title={ROLE_HINT[m.role]}>
+                {ROLE_LABEL[m.role]}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <p className="small account-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

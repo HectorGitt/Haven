@@ -49,3 +49,29 @@ jobs:
         run: npx -y firebase-tools@15 emulators:exec --only firestore --project demo-haven "npm run test:rules"
       - name: Account deletion against the Firestore and Auth emulators
         run: npx -y firebase-tools@15 emulators:exec --only firestore,auth --project demo-haven "npm run test:emulator"
+
+  e2e:
+    name: End-to-end (emulators)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Build against the emulators
+        run: npm run build
+        env:
+          VITE_USE_EMULATORS: 'true'
+          VITE_FIREBASE_API_KEY: demo-api-key
+          VITE_FIREBASE_PROJECT_ID: demo-haven
+          VITE_FIREBASE_AUTH_DOMAIN: demo-haven.firebaseapp.com
+          VITE_FIREBASE_APP_ID: '1:000000000000:web:0000000000000000'
+      - name: End-to-end tests
+        run: npx -y firebase-tools@15 emulators:exec --only auth,firestore --project demo-haven "npm run test:e2e"

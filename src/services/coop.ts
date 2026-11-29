@@ -3,8 +3,13 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
+  query,
   setDoc,
+  updateDoc,
+  where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { ensureGrowerUid, getFirebaseRuntime } from './firebase';
@@ -126,14 +131,19 @@ export async function joinOrCreateCoopRoom(input: {
       if (existing.exists()) {
         const data = existing.data() as { name?: string };
         if (data.name) coopName = data.name;
+        await ensureMembership({ code, coopName, growerName, farmCode, joinedAt: now });
       } else {
-        await setDoc(roomRef, {
-          code,
-          name: coopName,
-          createdByUid: uid,
-          createdAt: now,
-          updatedAt: now,
+        // A new room and its creator's manager membership, in one write.
+        const batch = writeBatch(rt.db);
+        batch.set(roomRef, { code, name: coopName, createdByUid: uid, createdAt: now, updatedAt: now });
+        batch.set(doc(rt.db, 'coops', code, 'members', uid), {
+          role: 'manager',
+          growerName,
+          farmCode,
+          joinedAt: now,
         });
+        await batch.commit();
+        membershipChecked.add(`${code}/${uid}`);
       }
       mode = 'firestore';
     }
@@ -148,6 +158,120 @@ export async function joinOrCreateCoopRoom(input: {
   };
   saveCoopSession(session);
   return { session, mode };
+}
+
+export type CoopRole = 'manager' | 'grower' | 'inspector';
+
+export interface CoopMember {
+  uid: string;
+  role: CoopRole;
+  growerName: string;
+  farmCode?: string;
+  joinedAt: string;
+}
+
+const membershipChecked = new Set<string>();
+
+/**
+ * Make sure this grower has a membership in the room. Only members can read a room's lots,
+ * so rooms joined before roles existed get one on first use: the room's creator becomes
+ * its manager, everyone else a grower. Runs once per room per session.
+ */
+export async function ensureMembership(session: CoopSession): Promise<CoopRole | null> {
+  const rt = getFirebaseRuntime();
+  if (!rt.configured || !rt.db || !navigator.onLine) return null;
+  const uid = await ensureGrowerUid();
+  if (!uid) return null;
+  const key = `${session.code}/${uid}`;
+  const ref = doc(rt.db, 'coops', session.code, 'members', uid);
+  try {
+    const mine = await getDoc(ref);
+    if (mine.exists()) {
+      membershipChecked.add(key);
+      return (mine.data() as CoopMember).role;
+    }
+  } catch {
+    // Not a member yet: reading your own membership is refused until it exists.
+  }
+  if (membershipChecked.has(key)) return null;
+  try {
+    const room = await getDoc(doc(rt.db, 'coops', session.code));
+    if (!room.exists()) return null;
+    const role: CoopRole = (room.data() as { createdByUid?: string }).createdByUid === uid ? 'manager' : 'grower';
+    await setDoc(ref, {
+      role,
+      growerName: session.growerName.slice(0, 120) || 'Member farm',
+      farmCode: session.farmCode.slice(0, 40),
+      joinedAt: session.joinedAt || new Date().toISOString(),
+    });
+    membershipChecked.add(key);
+    return role;
+  } catch (err) {
+    console.warn('[Haven] Could not join the co-op room:', err);
+    return null;
+  }
+}
+
+/** Live list of the room's members (members only). */
+export function subscribeCoopMembers(code: string, onMembers: (members: CoopMember[]) => void): () => void {
+  const rt = getFirebaseRuntime();
+  if (!rt.configured || !rt.db) return () => {};
+  const db = rt.db;
+  let unsub: Unsubscribe | null = null;
+  let cancelled = false;
+  void ensureGrowerUid().then((uid) => {
+    if (!uid || cancelled) return;
+    unsub = onSnapshot(
+      collection(db, 'coops', code, 'members'),
+      (snap) =>
+        onMembers(
+          snap.docs
+            .map((d) => ({ ...(d.data() as Omit<CoopMember, 'uid'>), uid: d.id }))
+            .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+        ),
+      (err) => console.warn('[Haven] Co-op members listener:', err)
+    );
+  });
+  return () => {
+    cancelled = true;
+    unsub?.();
+  };
+}
+
+/** Leave a room: remove your lots from it, then your membership. */
+export async function leaveCoopRoom(code: string): Promise<void> {
+  const rt = getFirebaseRuntime();
+  if (!rt.configured || !rt.db || !navigator.onLine) return;
+  const uid = rt.auth?.currentUser?.uid;
+  if (!uid) return;
+  try {
+    const mine = await getDocs(query(collection(rt.db, 'coops', code, 'lots'), where('ownerUid', '==', uid)));
+    const batch = writeBatch(rt.db);
+    mine.docs.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(rt.db, 'coops', code, 'members', uid));
+    await batch.commit();
+    membershipChecked.delete(`${code}/${uid}`);
+  } catch (err) {
+    console.warn('[Haven] Leaving the co-op room did not finish:', err);
+  }
+}
+
+/** Managers: change a member's role. */
+export async function setMemberRole(code: string, memberUid: string, role: CoopRole): Promise<void> {
+  const rt = getFirebaseRuntime();
+  if (!rt.db) return;
+  await updateDoc(doc(rt.db, 'coops', code, 'members', memberUid), { role });
+}
+
+/** Managers: remove a member and the lots they published in this room. */
+export async function removeMember(code: string, memberUid: string): Promise<void> {
+  const rt = getFirebaseRuntime();
+  if (!rt.db) return;
+  const lots = await getDocs(query(collection(rt.db, 'coops', code, 'lots'), where('ownerUid', '==', memberUid)));
+  const batch = writeBatch(rt.db);
+  lots.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(doc(rt.db, 'coops', code, 'members', memberUid));
+  await batch.commit();
 }
 
 /**
@@ -195,6 +319,8 @@ export async function syncPlotsToCoopRoom(
 
   if (rt.configured && rt.db && uid && !uid.startsWith('local_')) {
     try {
+      const role = await ensureMembership(session);
+      if (role === 'inspector') return; // inspectors read lots; they don't publish
       for (const lot of myLots) {
         const payload: Record<string, unknown> = {
           id: lot.id,

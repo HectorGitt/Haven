@@ -16,7 +16,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['functions/**/*.js', 'public/sw.js', 'scripts/**/*.{js,ts}'],
+    files: ['functions/**/*.js', 'public/sw.js', 'scripts/**/*.{js,ts}', 'tests/**/*.mjs'],
     extends: [js.configs.recommended],
     languageOptions: { ecmaVersion: 2022, sourceType: 'module', globals: { ...globals.node, ...globals.serviceworker } },
   }

@@ -3512,3 +3512,34 @@ button.status-chip:hover {
   font-size: 0.75rem;
   color: rgba(243, 247, 239, 0.65);
 }
+
+/* Read-aloud button (Cloud Text-to-Speech, device voice offline). */
+.speak-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.speak-btn:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.speak-btn.is-speaking {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--primary-ink);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.plot-top .speak-btn {
+  order: 3;
+  margin-left: auto;
+}

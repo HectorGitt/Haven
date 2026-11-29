@@ -35,6 +35,7 @@ import { FarmYard, HarvestCalendarView, formatReiCountdown, plotKey } from './Fa
 import { MarketMark } from './MarketMark';
 import { FieldPhoto } from './FieldPhoto';
 import { WeatherCard } from './WeatherCard';
+import { SpeakButton } from './SpeakButton';
 import { plotLocation, satelliteImageUrl } from '../services/place';
 
 interface Props {
@@ -358,9 +359,24 @@ export function FarmHome({
   );
 }
 
+/** Dates for the voice: "16 December", not "16 Dec 2026". */
+function spokenDate(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+}
+
 function PlotCard({ plot, records }: { plot: PlotSafetySummary; records: SprayRecord[] }) {
   const loc = plotLocation(plot, records);
   const photo = loc ? satelliteImageUrl(loc, { width: 600, height: 220, zoom: 18 }) : null;
+  const spoken = [
+    `${plot.plot}, ${plot.crop}.`,
+    plot.status === 'SAFE'
+      ? `Safe to harvest. The waiting period ended on ${spokenDate(plot.safeHarvestDate)}.`
+      : `Do not harvest yet. ${plot.daysRemaining} ${plot.daysRemaining === 1 ? 'day' : 'days'} left. Safe from ${spokenDate(plot.safeHarvestDate)}.`,
+    plot.restrictedWarning ? 'This lot has an export restriction.' : '',
+    !plot.reentrySafe ? 'Keep workers out of this field for now.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const status = plot.status.toLowerCase() as 'safe' | 'wait' | 'restricted';
   const total = Math.max(plot.latestRecord.phiDays, plot.daysRemaining, 1);
   const progress = plot.status === 'SAFE' ? 1 : (total - plot.daysRemaining) / total;
@@ -403,6 +419,7 @@ function PlotCard({ plot, records }: { plot: PlotSafetySummary; records: SprayRe
             )}
           </div>
         </div>
+        <SpeakButton text={spoken} label={`Read ${plot.plot} aloud`} />
         <div className="plot-title">
           <h3 className="plot-name">{plot.plot}</h3>
           <span className="plot-crop">

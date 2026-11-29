@@ -484,6 +484,9 @@ export function App() {
             <strong>Records only.</strong> Haven never tells you what to spray or how much. Safe
             dates come from label intervals, worked out by plain code.
           </span>
+          <span className="small legal-links">
+            <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+          </span>
         </div>
       </aside>
 

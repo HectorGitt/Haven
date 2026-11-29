@@ -147,3 +147,43 @@ export const harvestReminders = onSchedule({ schedule: 'every 60 minutes', timeZ
   }
   logger.info('Harvest reminders', { devices: devices.size, sent });
 });
+
+// ---------------------------------------------------------------------------
+// Right after a farmer turns reminders on: one confirmation notification to their
+// own devices, so they know it works on that phone. Max once a minute per user.
+// ---------------------------------------------------------------------------
+
+export const confirmReminders = onCall({ enforceAppCheck: true, invoker: 'public' }, async (req) => {
+  requireUser(req);
+  const db = getFirestore();
+  const userRef = db.collection('users').doc(req.auth.uid);
+  const devices = await userRef.collection('devices').get();
+  if (devices.empty) throw new HttpsError('failed-precondition', 'No device registered yet.');
+
+  const recent = devices.docs.some((d) => {
+    const at = d.data().confirmedAt;
+    return typeof at === 'number' && Date.now() - at < 60_000;
+  });
+  if (recent) throw new HttpsError('resource-exhausted', 'Just sent one. Try again in a minute.');
+
+  let sent = 0;
+  for (const doc of devices.docs) {
+    try {
+      await getMessaging().send({
+        token: doc.data().token,
+        notification: {
+          title: 'Harvest-day reminders are on',
+          body: 'Haven will tell you at 7 am on the day each plot is safe to harvest.',
+        },
+        webpush: { fcmOptions: { link: APP_URL } },
+      });
+      await doc.ref.update({ confirmedAt: Date.now() });
+      sent++;
+    } catch (err) {
+      const code = err?.errorInfo?.code ?? err?.code;
+      if (code === 'messaging/registration-token-not-registered') await doc.ref.delete();
+      else logger.warn('Confirmation send failed', { code });
+    }
+  }
+  return { sent };
+});

@@ -50,7 +50,7 @@ export function ReminderToggle() {
               const res = await enableReminders();
               if (res.ok) {
                 setOn(true);
-                setNote('You’ll get a notification at 7 am on the day each plot is safe.');
+                setNote('Done. A confirmation should arrive in a few seconds, and then at 7 am on the day each plot is safe.');
               } else {
                 setNote(res.reason);
               }

@@ -23,7 +23,12 @@ import type {
   SprayRecord,
 } from '../types';
 import { parseSprayEntryHybrid } from '../services/hybridAi';
-import { readProductLabel, type LabelScanResult } from '../services/labelReader';
+import {
+  readProductLabel,
+  readProductLabelBase64,
+  toJpegBase64,
+  type LabelScanResult,
+} from '../services/labelReader';
 import { computeRecordIntegrityHash } from '../services/telemetry';
 import {
   computeSafetyIntervals,
@@ -78,14 +83,29 @@ export function SprayLogger({
   const [labelScan, setLabelScan] = useState<LabelScanResult | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
+  /** A label photo taken with no signal, kept to be read when signal returns. */
+  const [pendingPhoto, setPendingPhoto] = useState<string | null>(null);
   const labelProductId = labelScan?.match.status === 'matched' ? labelScan.match.product.id : null;
 
   async function handleLabelPhoto(file: File | undefined) {
     if (!file) return;
     setScanning(true);
     setLabelScan(null);
+    setPendingPhoto(null);
     try {
-      const result = await readProductLabel(file, products);
+      let photo: string;
+      try {
+        photo = await toJpegBase64(file);
+      } catch {
+        setLabelScan(await readProductLabel(file, products)); // reports the unreadable photo
+        return;
+      }
+      const result = await readProductLabelBase64(photo, products);
+      if (result.error && !navigator.onLine) {
+        // No signal and no on-device model that reads images: keep the photo for later.
+        setPendingPhoto(photo);
+        return;
+      }
       setLabelScan(result);
       if (result.match.status === 'matched') {
         const p = result.match.product;
@@ -177,11 +197,15 @@ export function SprayLogger({
       createdAt: new Date().toISOString(),
       provisionalDraft: draft,
       status: 'queued_offline',
+      labelPhoto: pendingPhoto ?? undefined,
     };
     onQueueOfflineEscalation(item);
     setQueuedNotice(
-      'Saved for later. When you have signal, Cloud Gemini will split this note into separate entries for you to check and confirm.'
+      pendingPhoto
+        ? 'Saved for later, with the label photo. When you have signal, Cloud Gemini will read the label and the note for you to check and confirm.'
+        : 'Saved for later. When you have signal, Cloud Gemini will split this note into separate entries for you to check and confirm.'
     );
+    setPendingPhoto(null);
     setDraft(null);
     setInput('');
   }
@@ -280,6 +304,7 @@ export function SprayLogger({
       setPlot('');
       setGpsCoords(undefined);
       setLabelScan(null);
+      setPendingPhoto(null);
       onSaved();
     } finally {
       setSaving(false);
@@ -382,6 +407,22 @@ export function SprayLogger({
           </div>
 
           {labelScan && <LabelScanCard scan={labelScan} onDismiss={() => setLabelScan(null)} />}
+
+          {pendingPhoto && (
+            <div className="alert alert-info" role="status">
+              <Clock size={18} />
+              <div className="alert-body">
+                <span>
+                  <strong>Label photo kept.</strong> With no signal Haven can't read it yet. Add the
+                  crop, plot and when, then save the note for later: the label is read as soon as
+                  you have signal.
+                </span>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setPendingPhoto(null)} aria-label="Discard photo">
+                <X size={16} />
+              </button>
+            </div>
+          )}
 
           {queuedNotice && (
             <div className="notice" role="status">

@@ -24,6 +24,8 @@ import {
 } from './services/hybridAi';
 import { computeRecordIntegrityHash } from './services/telemetry';
 import { computeSafetyIntervals } from './engine/safetyMath';
+import { applyLabelToEntries } from './engine/extraction';
+import { readProductLabelBase64 } from './services/labelReader';
 import {
   buildSampleDemoRecords,
   fetchAllRecords,
@@ -132,7 +134,7 @@ export function App() {
           failed++;
           continue;
         }
-        const allItems = [
+        let allItems = [
           {
             productText: parsed.productText,
             matchedProductId: parsed.matchedProductId,
@@ -142,6 +144,18 @@ export function App() {
           },
           ...(parsed.additionalItems ?? []),
         ];
+        let labelNote = item.labelNote;
+        if (item.labelPhoto) {
+          const scan = await readProductLabelBase64(item.labelPhoto, productsRef.current);
+          if (scan.error) {
+            // Same rule as the note: no real answer, so it stays queued and retries.
+            failed++;
+            continue;
+          }
+          const applied = applyLabelToEntries(allItems, scan.match, scan.reading);
+          allItems = applied.entries;
+          labelNote = applied.note;
+        }
         audited++;
         entries += allItems.length;
         updateQueue((q) =>
@@ -152,6 +166,9 @@ export function App() {
                   status: 'awaiting_review',
                   resolvedItems: allItems,
                   resolvedAt: new Date().toISOString(),
+                  // Read once; drop the photo so it doesn't fill the phone's storage.
+                  labelPhoto: undefined,
+                  labelNote,
                 }
               : x
           )

@@ -49,8 +49,24 @@ export function loadEscalationQueue(): QueuedEscalationItem[] {
 export function saveEscalationQueue(items: QueuedEscalationItem[]): void {
   try {
     localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(items));
+    return;
   } catch {
-    // Ignore storage quota issues
+    // Most likely the phone's storage is full of label photos. Notes matter more than
+    // photos, so keep every note and drop the photos.
+  }
+  try {
+    const withoutPhotos = items.map((item) =>
+      item.labelPhoto
+        ? {
+            ...item,
+            labelPhoto: undefined,
+            labelNote: 'The label photo could not be kept: phone storage was full.',
+          }
+        : item
+    );
+    localStorage.setItem(ESCALATION_QUEUE_KEY, JSON.stringify(withoutPhotos));
+  } catch (err) {
+    console.warn('[HarvestSafe] Could not save the offline queue:', err);
   }
 }
 

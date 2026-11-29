@@ -39,6 +39,7 @@ export function ReviewQueue({ queue, products, onConfirm, onDiscard }: Props) {
       {awaiting.map((q) => (
         <div key={q.id} className="review-note">
           <p className="review-raw">“{q.rawInput}”</p>
+          {q.labelNote && <p className="small muted review-label-note">{q.labelNote}</p>}
           <ul className="review-items">
             {(q.resolvedItems ?? []).map((item, idx) => {
               const prod = products.find((p) => p.id === item.matchedProductId) ?? null;

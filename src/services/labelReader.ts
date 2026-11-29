@@ -45,7 +45,7 @@ const CLOUD_LABEL_SCHEMA = Schema.object({
 });
 
 /** Shrink the photo before sending: label text stays legible and the request stays small. */
-async function toJpegBase64(file: Blob, maxSide = 1024): Promise<string> {
+export async function toJpegBase64(file: Blob, maxSide = 1024): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
@@ -79,6 +79,27 @@ export async function readProductLabel(
   image: Blob,
   products: ProductEntry[]
 ): Promise<LabelScanResult> {
+  let data: string;
+  try {
+    data = await toJpegBase64(image);
+  } catch (err) {
+    console.warn('[HarvestSafe] Could not open the photo:', err);
+    return {
+      match: { status: 'unreadable' },
+      reading: { readable: false, isPesticide: false, brandName: '', activeIngredient: '', registrationNumber: '' },
+      route: 'DETERMINISTIC_FALLBACK',
+      latencyMs: 0,
+      error: "Couldn't open that photo. Try taking it again.",
+    };
+  }
+  return readProductLabelBase64(data, products);
+}
+
+/** Same as readProductLabel, for a photo already stored as JPEG base64 (the offline queue). */
+export async function readProductLabelBase64(
+  data: string,
+  products: ProductEntry[]
+): Promise<LabelScanResult> {
   const started = performance.now();
   const empty: LabelReading = { readable: false, isPesticide: false, brandName: '', activeIngredient: '', registrationNumber: '' };
   const rt = getFirebaseRuntime();
@@ -94,7 +115,6 @@ export async function readProductLabel(
   }
 
   try {
-    const data = await toJpegBase64(image);
     const model = getGenerativeModel(rt.ai, {
       mode: InferenceMode.PREFER_ON_DEVICE,
       inCloudParams: {

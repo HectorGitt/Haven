@@ -3,7 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { extractPlot, mapModelOutput, matchLabelReading, parseNoteWithRules } from '../src/engine/extraction';
+import {
+  applyLabelToEntries,
+  extractPlot,
+  mapModelOutput,
+  matchLabelReading,
+  parseNoteWithRules,
+} from '../src/engine/extraction';
 import { HELD_OUT_CASES } from '../src/data/heldOutCases';
 import {
   computeSafetyIntervals,
@@ -222,4 +228,17 @@ test('a lone lowercase letter is not a plot ID', () => {
   assert.equal(extractPlot('sprayed karate on cowpea farm a week ago'), 'Farm');
   assert.equal(extractPlot('Plot A this morning'), 'Plot A');
   assert.equal(extractPlot('Used Ridomil on grapes at Hillside Vineyard 2 days ago'), 'Hillside Vineyard');
+});
+
+test('a label photo read after the fact sets the product, and nothing else is guessed', () => {
+  const entries = [{ productText: '', matchedProductId: null, crop: 'tomato', plot: 'Plot 3', sprayDate: daysAgo(1) }];
+  const karate = reading('Karate Zeon 5 CS', 'Lambda-cyhalothrin 50 g/L');
+  const applied = applyLabelToEntries(entries, matchLabelReading(karate, DEFAULT_PRODUCTS), karate);
+  assert.equal(applied.entries[0].matchedProductId, 'lambda-cyhalothrin');
+  assert.equal(applied.entries[0].crop, 'tomato');
+
+  const fert = reading('Supergrow Plus', 'Seaweed extract', true, false);
+  const kept = applyLabelToEntries(entries, matchLabelReading(fert, DEFAULT_PRODUCTS), fert);
+  assert.equal(kept.entries[0].matchedProductId, null);
+  assert.match(kept.note, /doesn't look like a pesticide/);
 });

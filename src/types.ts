@@ -102,6 +102,10 @@ export interface QueuedEscalationItem {
   /** How many entries the grower confirmed and saved from this note. */
   confirmedCount?: number;
   resolvedAt?: string;
+  /** Product label photo (JPEG base64) taken with no signal, read once signal returns. */
+  labelPhoto?: string;
+  /** What reading the label photo found, shown to the grower at review. */
+  labelNote?: string;
 }
 
 export interface SprayRecord {

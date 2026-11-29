@@ -336,3 +336,39 @@ export function extractPlot(rawInput: string): string {
 
   return 'Main Plot';
 }
+
+/**
+ * Combine a label photo read after the fact with the entries Cloud Gemini split from the
+ * note. A matched label sets the first entry's product (the bottle beats the words, as when
+ * scanning online); anything else is reported to the grower, never guessed.
+ */
+export function applyLabelToEntries(
+  entries: ExtractedSprayItem[],
+  match: LabelMatch,
+  reading: LabelReading
+): { entries: ExtractedSprayItem[]; note: string } {
+  const printed = [reading.brandName, reading.activeIngredient].filter(Boolean).join(' · ');
+  if (match.status === 'matched') {
+    const [first, ...rest] = entries;
+    const p = match.product;
+    const replaced = first?.matchedProductId && first.matchedProductId !== p.id;
+    const updated = first
+      ? { ...first, matchedProductId: p.id, productText: reading.brandName || p.commonBrands[0] }
+      : first;
+    return {
+      entries: updated ? [updated, ...rest] : entries,
+      note: replaced
+        ? `Label photo: ${printed}. The note named a different product; the label was used for the first entry. Check it.`
+        : `Label photo: ${printed}. Product taken from the label.`,
+    };
+  }
+  const note =
+    match.status === 'conflict'
+      ? `Label photo: the brand and the active ingredient point to different products (${match.byBrand.commonBrands[0]} vs ${match.byIngredient.activeIngredient}). Pick the product yourself.`
+      : match.status === 'not_pesticide'
+        ? `Label photo: "${printed}" doesn't look like a pesticide, so it has no waiting period.`
+        : match.status === 'unknown'
+          ? `Label photo: "${printed}" isn't in the label table, so Haven can't give a safe date for it.`
+          : "Label photo: couldn't read a label in the photo.";
+  return { entries, note };
+}

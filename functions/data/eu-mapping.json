@@ -1,0 +1,163 @@
+{
+  "source": "EU Pesticides Database, European Commission (DG SANTE). Licence: CC BY 4.0. https://data.europa.eu/data/datasets/pesticides",
+  "substances": {
+    "lambda-cyhalothrin": [
+      "lambda-Cyhalothrin"
+    ],
+    "cypermethrin": [
+      "Cypermethrin"
+    ],
+    "mancozeb": [
+      "Mancozeb"
+    ],
+    "metalaxyl-mancozeb": [
+      "Metalaxyl-M",
+      "Mancozeb"
+    ],
+    "dichlorvos": [
+      "Dichlorvos"
+    ],
+    "imidacloprid": [
+      "Imidacloprid"
+    ],
+    "emamectin-benzoate": [
+      "Emamectin"
+    ],
+    "abamectin": [
+      "Abamectin (aka avermectin)"
+    ],
+    "chlorpyrifos": [
+      "Chlorpyrifos"
+    ],
+    "dimethoate": [
+      "Dimethoate"
+    ],
+    "profenofos": [
+      "Profenofos"
+    ],
+    "acetamiprid": [
+      "Acetamiprid"
+    ],
+    "deltamethrin": [
+      "Deltamethrin"
+    ],
+    "carbendazim": [
+      "Carbendazim"
+    ],
+    "copper-hydroxide": [
+      "Copper hydroxide"
+    ],
+    "azoxystrobin": [
+      "Azoxystrobin"
+    ],
+    "glyphosate": [
+      "Glyphosate"
+    ],
+    "paraquat": [
+      "Paraquat"
+    ],
+    "atrazine": [
+      "Atrazine"
+    ],
+    "spinosad": [
+      "Spinosad"
+    ],
+    "thiamethoxam": [
+      "Thiamethoxam"
+    ],
+    "chlorothalonil": [
+      "Chlorothalonil"
+    ],
+    "difenoconazole": [
+      "Difenoconazole"
+    ],
+    "spinetoram": [
+      "Spinetoram"
+    ],
+    "chlorantraniliprole": [
+      "Chlorantraniliprole"
+    ],
+    "indoxacarb": [
+      "Indoxacarb"
+    ],
+    "tebuconazole": [
+      "Tebuconazole"
+    ],
+    "propiconazole": [
+      "Propiconazole"
+    ],
+    "spirotetramat": [
+      "Spirotetramat"
+    ],
+    "flubendiamide": [
+      "Flubendiamide"
+    ],
+    "bacillus-thuringiensis": [
+      "Bacillus thuringiensis subsp. Kurstaki strain EG2348",
+      "Bacillus thuringiensis subsp. Kurstaki strain PB 54",
+      "Bacillus thuringiensis subsp. Kurstaki strain ABTS-351",
+      "Bacillus thuringiensis subsp. Kurstaki strain SA 11",
+      "Bacillus thuringiensis subsp. Kurstaki strain SA 12"
+    ],
+    "sulfur": [
+      "Sulphur"
+    ]
+  },
+  "crops": {
+    "tomato": [
+      "0231010"
+    ],
+    "pepper": [
+      "0231020"
+    ],
+    "grape": [
+      "0151010",
+      "0151020"
+    ],
+    "apple": [
+      "0130010"
+    ],
+    "beans": [
+      "0260010"
+    ],
+    "cabbage": [
+      "0242020"
+    ],
+    "cassava": [
+      "0212010"
+    ],
+    "cocoa": [
+      "0640000"
+    ],
+    "cucumber": [
+      "0232010"
+    ],
+    "maize": [
+      "0500030"
+    ],
+    "okra": [
+      "0231040"
+    ],
+    "onion": [
+      "0220020"
+    ],
+    "potato": [
+      "0211000"
+    ],
+    "sorghum": [
+      "0500080"
+    ],
+    "strawberry": [
+      "0152000"
+    ],
+    "watermelon": [
+      "0233030"
+    ],
+    "yam": [
+      "0212030"
+    ]
+  },
+  "unmappedCrops": {
+    "cowpea": "No EU product of its own; not guessed. Export checks fall back to substance approval status."
+  }
+}

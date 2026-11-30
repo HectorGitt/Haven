@@ -50,6 +50,39 @@ export interface ProductEntry {
   labelCitation?: string;
   sourceType?: ProductSourceType;
   labelNote: string;
+  /** Imported from the EU Pesticides Database (CC BY 4.0) by refreshEuLabels. */
+  eu?: EuRegistryInfo;
+}
+
+export interface EuResidueLimit {
+  substance: string;
+  productCode: string;
+  /** mg/kg */
+  value: number;
+  /** At the limit of determination: effectively no detectable residue allowed. */
+  atLod: boolean;
+  /** No specific EU limit: the EU default (0.01 mg/kg) applies. */
+  isDefault: boolean;
+  regulation?: string | null;
+  regulationUrl?: string | null;
+  from?: string | null;
+  product?: string | null;
+}
+
+export interface EuRegistryInfo {
+  approved: boolean;
+  substances: {
+    name: string;
+    status: string;
+    approvalDate: string | null;
+    expiryDate: string | null;
+    cas: string | null;
+    residue: string | null;
+  }[];
+  crops: Record<string, EuResidueLimit[]>;
+  unmappedCrops: string[];
+  source: string;
+  importedAt: string;
 }
 
 export interface ShelfProductRecord {

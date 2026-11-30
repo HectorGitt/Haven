@@ -57,7 +57,13 @@ export async function refreshCuratedLabels({ db = getFirestore(), curated = load
   const current = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const { upserts, deletes } = planLabelWrites(current, curated);
   const writer = db.bulkWriter();
-  for (const e of upserts) writer.set(db.collection(LABELS).doc(e.id), { ...e, updatedAt: FieldValue.serverTimestamp() });
+  const byId = new Map(current.map((d) => [d.id, d]));
+  for (const e of upserts) {
+    // Keep what other importers added to the document (the EU registry section).
+    const prev = byId.get(e.id);
+    const keep = prev?.eu ? { eu: prev.eu, euHash: prev.euHash } : {};
+    writer.set(db.collection(LABELS).doc(e.id), { ...e, ...keep, updatedAt: FieldValue.serverTimestamp() });
+  }
   for (const id of deletes) writer.delete(db.collection(LABELS).doc(id));
   await writer.close();
   const total = snap.size + upserts.filter((u) => !current.some((c) => c.id === u.id)).length - deletes.length;

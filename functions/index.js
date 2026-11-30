@@ -9,7 +9,8 @@ import { TextToSpeechClient } from '@google-cloud/text-to-speech';
 import { localDateAndHour, plotsClearingOn, reminderText } from './harvest.js';
 import { enforceLimit } from './limits.js';
 import { deleteGrowerData } from './account.js';
-import { refreshCuratedLabels } from './labels.js';
+import { LABELS, labelHash, refreshCuratedLabels } from './labels.js';
+import { refreshEuRegistry } from './registry.js';
 import { timingSafeEqual } from 'node:crypto';
 
 setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
@@ -260,8 +261,21 @@ function sameSecret(given, expected) {
   return a.length === b.length && b.length >= 32 && timingSafeEqual(a, b);
 }
 
+async function refreshEu() {
+  return refreshEuRegistry({ db: getFirestore(), labelHash, labelsCollection: LABELS });
+}
+
+// The EU files change slowly and the residue file is large (~370 MB, streamed): weekly.
+export const refreshEuLabels = onSchedule(
+  { schedule: 'every monday 03:00', timeZone: 'UTC', memory: '1GiB', timeoutSeconds: 540 },
+  async () => {
+    const result = await refreshEu();
+    logger.info('EU registry refreshed', result);
+  }
+);
+
 export const refreshLabelTableNow = onRequest(
-  { invoker: 'public', secrets: [LABELS_ADMIN_TOKEN] },
+  { invoker: 'public', secrets: [LABELS_ADMIN_TOKEN], memory: '1GiB', timeoutSeconds: 540 },
   async (req, res) => {
     if (req.method !== 'POST') {
       res.status(405).send('Use POST.');
@@ -272,8 +286,9 @@ export const refreshLabelTableNow = onRequest(
       res.status(403).send('Forbidden.');
       return;
     }
-    const result = await refreshCuratedLabels();
-    logger.info('Label table refreshed on demand', result);
+    // ?source=eu refreshes the EU registry data; otherwise the reviewed table.
+    const result = req.query.source === 'eu' ? await refreshEu() : await refreshCuratedLabels();
+    logger.info('Label table refreshed on demand', { source: req.query.source ?? 'curated', ...result });
     res.json({ ok: true, ...result });
   }
 );

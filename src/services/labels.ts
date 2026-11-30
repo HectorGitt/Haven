@@ -13,7 +13,7 @@ import type { ProductEntry } from '../types';
 export type LabelSource = 'firestore' | 'firestore_cached' | 'bundled';
 
 /** Server bookkeeping fields that aren't part of a label. */
-const SERVER_FIELDS = ['origin', 'contentHash', 'updatedAt'] as const;
+const SERVER_FIELDS = ['origin', 'contentHash', 'updatedAt', 'euHash'] as const;
 
 /** Pure: turn label documents into the table, keeping built-in labels the server lacks. */
 export function toLabelTable(docs: Record<string, unknown>[]): ProductEntry[] {

@@ -7,7 +7,10 @@ import {
   euDate,
   indexSubstances,
   loadEuMapping,
+  mrlDocs,
   residueIdFromUrl,
+  substanceDocId,
+  substanceDocs,
   wantedPairs,
 } from './registry.js';
 
@@ -103,4 +106,48 @@ test('the shipped mapping covers every reviewed label and every crop but cowpea'
   for (const p of curated) assert.ok(mapping.substances[p.id]?.length, `${p.id} has no EU mapping`);
   assert.ok(mapping.unmappedCrops.cowpea);
   assert.equal(Object.keys(mapping.crops).length, 17);
+});
+
+test('substance names become valid document ids, and can be searched in lower case', () => {
+  assert.equal(substanceDocId('Plant oils / Citronella oil'), 'Plant oils %2F Citronella oil');
+  assert.equal(substanceDocId('50%/x'), '50%25%2Fx');
+  const docs = substanceDocs(indexSubstances(substanceRows));
+  assert.equal(docs.size, 2);
+  assert.equal(docs.get('lambda-Cyhalothrin').searchName, 'lambda-cyhalothrin');
+  assert.equal(docs.get('Spinetoram').status, 'Not approved');
+});
+
+test('every residue on the wanted crops is kept when no residue list is given', () => {
+  const mrls = collectMrls(
+    [
+      { ...mrl(140, '0231010', '0.07', 1, '11/02/2025', 'a'), pesticide_residue_name: 'Lambda-cyhalothrin  (F) ' },
+      mrl(999, '0231010', '1', 1, '11/02/2025', 'b'),
+      mrl(999, '0130010', '1', 1, '11/02/2025', 'c'), // not one of the crops
+    ],
+    { residueIds: null, codes: new Set(['0231010']) }
+  );
+  assert.deepEqual([...mrls.keys()].sort(), ['140|0231010', '999|0231010']);
+  assert.equal(mrls.get('140|0231010').residueName, 'Lambda-cyhalothrin (F)');
+});
+
+test('crop limit documents name the Haven crops and the substances behind the residue', () => {
+  const mapping = { substances: {}, crops: { tomato: ['0231010'], pepper: ['0231020'] } };
+  const idx = indexSubstances(substanceRows);
+  const mrls = collectMrls(
+    [mrl(140, '0231010', '0.07', 1, '11/02/2025', 'a'), mrl(999, '0231020', '1', 1, '11/02/2025', 'b')],
+    { residueIds: null, codes: new Set(['0231010', '0231020']) }
+  );
+  const docs = mrlDocs(mrls, idx, mapping);
+  const lambda = docs.get('140_0231010');
+  assert.deepEqual(lambda.crops, ['tomato']);
+  assert.deepEqual(lambda.substances, ['lambda-Cyhalothrin']);
+  assert.equal(lambda.value, 0.07);
+  assert.deepEqual(docs.get('999_0231020').substances, [], 'a residue no listed substance links to');
+});
+
+test('the label section does not repeat the residue name on every limit', () => {
+  const mapping = { substances: { 'lambda-cyhalothrin': ['lambda-Cyhalothrin'] }, crops: { tomato: ['0231010'] } };
+  const idx = indexSubstances(substanceRows);
+  const mrls = collectMrls([{ ...mrl(140, '0231010', '0.07', 1, '11/02/2025', 'a'), pesticide_residue_name: 'x' }], wantedPairs(mapping, idx));
+  assert.equal('residueName' in buildEuSection('lambda-cyhalothrin', mapping, idx, mrls).crops.tomato[0], false);
 });

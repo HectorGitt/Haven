@@ -64,14 +64,15 @@ export function wantedPairs(mapping, substanceIndex) {
 
 /**
  * Keep the currently applicable MRL for each wanted (residue, product); when several apply,
- * the one in force from the latest date. Returns Map "residueId|productCode" -> limit.
+ * the one in force from the latest date. `residueIds: null` keeps every residue on the
+ * wanted products. Returns Map "residueId|productCode" -> limit.
  */
-export function collectMrls(records, { residueIds, codes }) {
+export function collectMrls(records, { residueIds = null, codes }) {
   const out = new Map();
   for (const r of records) {
     if (r?.applicability !== 1) continue; // 1 = Applicable; 2 = no longer, 0 = not yet
     const rid = r.pesticide_residue_id;
-    if (!residueIds.has(rid) || !codes.has(r.product_code)) continue;
+    if ((residueIds && !residueIds.has(rid)) || !codes.has(r.product_code)) continue;
     const value = Number(r.mrl_value_only);
     if (!Number.isFinite(value)) continue;
     const from = euDate(r.application_date);
@@ -85,6 +86,7 @@ export function collectMrls(records, { residueIds, codes }) {
       regulationUrl: r.regulation_url ?? null,
       from,
       product: r.product_name ?? null,
+      residueName: r.pesticide_residue_name ? String(r.pesticide_residue_name).replace(/\s+/g, ' ').trim() : null,
     });
   }
   return out;
@@ -110,9 +112,11 @@ export function buildEuSection(labelId, mapping, substanceIndex, mrls) {
       const s = substanceIndex.get(n);
       if (!s?.residueId) continue;
       for (const code of codes) {
-        const hit = mrls.get(`${s.residueId}|${code}`);
+        const found = mrls.get(`${s.residueId}|${code}`);
+        const hit = { ...found };
+        delete hit.residueName; // the label already names its residue
         limits.push(
-          hit
+          found
             ? { substance: n, productCode: code, ...hit, isDefault: false }
             : { substance: n, productCode: code, value: EU_DEFAULT_MRL, atLod: true, isDefault: true }
         );
@@ -154,7 +158,78 @@ export async function* ndjson(url, fetchFn = fetch) {
 }
 
 /** Below these the download is treated as broken and nothing is written. */
-export const EU_SANITY = { minSubstances: 1000, minLimits: 50 };
+export const EU_SANITY = { minSubstances: 1000, minLimits: 50, minCropLimits: 1000 };
+
+// The wider EU data lives in its own collections. Phones never sync these; the app queries
+// them on demand (for example a bottle Haven doesn't know), so they cost nothing offline.
+export const EU_SUBSTANCES = 'eu_substances';
+export const EU_MRLS = 'eu_mrls';
+export const EU_META = 'label_meta/eu';
+
+/** A Firestore document id for a substance name ('/' is not allowed in ids). */
+export function substanceDocId(name) {
+  return String(name).replace(/%/g, '%25').replace(/\//g, '%2F');
+}
+
+/** One eu_substances document per EU active substance. */
+export function substanceDocs(index) {
+  const docs = new Map();
+  for (const s of index.values()) {
+    docs.set(substanceDocId(s.name), { ...s, searchName: s.name.toLowerCase() });
+  }
+  return docs;
+}
+
+/** One eu_mrls document per (residue, EU product) on Haven's crops, with the Haven crop names. */
+export function mrlDocs(mrls, index, mapping) {
+  const linked = new Map(); // residue id -> the active substances it comes from
+  for (const s of index.values()) {
+    if (s.residueId) linked.set(s.residueId, [...(linked.get(s.residueId) ?? []), s.name]);
+  }
+  const cropsByCode = new Map();
+  for (const [crop, codes] of Object.entries(mapping.crops)) {
+    for (const code of codes) cropsByCode.set(code, [...(cropsByCode.get(code) ?? []), crop]);
+  }
+  const docs = new Map();
+  for (const [key, limit] of mrls) {
+    const [rid, productCode] = key.split('|');
+    const residueId = Number(rid);
+    docs.set(`${residueId}_${productCode}`, {
+      residueId,
+      substances: linked.get(residueId) ?? [],
+      productCode,
+      crops: cropsByCode.get(productCode) ?? [],
+      ...limit,
+    });
+  }
+  return docs;
+}
+
+/**
+ * Make a collection hold exactly `docs`: write the new and changed ones (by content hash) and
+ * delete the ones the EU no longer lists. Only called once the download has passed the checks.
+ */
+export async function syncCollection(db, name, docs, hashFn) {
+  const existing = new Map();
+  const snap = await db.collection(name).select('hash').get();
+  for (const d of snap.docs) existing.set(d.id, d.get('hash'));
+  const writer = db.bulkWriter();
+  let written = 0;
+  let deleted = 0;
+  for (const [id, data] of docs) {
+    const hash = hashFn(data);
+    if (existing.get(id) === hash) continue;
+    writer.set(db.collection(name).doc(id), { ...data, hash });
+    written++;
+  }
+  for (const id of existing.keys()) {
+    if (docs.has(id)) continue;
+    writer.delete(db.collection(name).doc(id));
+    deleted++;
+  }
+  await writer.close();
+  return { written, deleted };
+}
 
 export async function refreshEuRegistry({ db, fetchFn = fetch, mapping = loadEuMapping(), labelHash, labelsCollection, now = new Date(), sanity = EU_SANITY }) {
   const substances = [];
@@ -164,14 +239,16 @@ export async function refreshEuRegistry({ db, fetchFn = fetch, mapping = loadEuM
     throw new Error(`EU substances look incomplete (${index.size}); nothing written.`);
   }
   const want = wantedPairs(mapping, index);
+  // Every current limit on Haven's crops, for every residue; the labels use a subset of it.
   const current = [];
   for await (const r of ndjson(EU_SOURCES.mrls, fetchFn)) {
-    if (r?.applicability === 1 && want.residueIds.has(r.pesticide_residue_id) && want.codes.has(r.product_code)) {
-      current.push(r);
-    }
+    if (r?.applicability === 1 && want.codes.has(r.product_code)) current.push(r);
   }
-  const mrls = collectMrls(current, want);
-  if (mrls.size < sanity.minLimits) throw new Error(`EU limits look incomplete (${mrls.size}); nothing written.`);
+  const mrls = collectMrls(current, { residueIds: null, codes: want.codes });
+  let labelLimits = 0;
+  for (const key of mrls.keys()) if (want.residueIds.has(Number(key.split('|')[0]))) labelLimits++;
+  if (labelLimits < sanity.minLimits) throw new Error(`EU limits look incomplete (${labelLimits}); nothing written.`);
+  if (mrls.size < sanity.minCropLimits) throw new Error(`EU crop limits look incomplete (${mrls.size}); nothing written.`);
 
   const snap = await db.collection(labelsCollection).get();
   let updated = 0;
@@ -185,5 +262,25 @@ export async function refreshEuRegistry({ db, fetchFn = fetch, mapping = loadEuM
     updated++;
   }
   await writer.close();
-  return { substances: index.size, limits: mrls.size, updated };
+
+  const substanceSync = await syncCollection(db, EU_SUBSTANCES, substanceDocs(index), labelHash);
+  const mrlSync = await syncCollection(db, EU_MRLS, mrlDocs(mrls, index, mapping), labelHash);
+  const result = {
+    substances: index.size,
+    limits: labelLimits,
+    cropLimits: mrls.size,
+    updated,
+    substancesWritten: substanceSync.written,
+    substancesDeleted: substanceSync.deleted,
+    mrlsWritten: mrlSync.written,
+    mrlsDeleted: mrlSync.deleted,
+  };
+  await db.doc(EU_META).set({
+    substances: index.size,
+    cropLimits: mrls.size,
+    crops: Object.keys(mapping.crops),
+    source: mapping.source,
+    importedAt: now.toISOString(),
+  });
+  return result;
 }

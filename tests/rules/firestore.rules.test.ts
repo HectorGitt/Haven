@@ -132,6 +132,20 @@ describe('label table: label_products', () => {
   });
 });
 
+describe('EU registry: eu_substances and eu_mrls', () => {
+  test('anyone can read and search them; no phone can write', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'eu_substances', 'Spinetoram'), { name: 'Spinetoram', status: 'Not approved' });
+      await setDoc(doc(ctx.firestore(), 'eu_mrls', '805_0231010'), { value: 0.01 });
+    });
+    await assertSucceeds(getDoc(doc(anon(), 'eu_substances', 'Spinetoram')));
+    await assertSucceeds(getDocs(collection(anon(), 'eu_mrls')));
+    await assertFails(setDoc(doc(alice(), 'eu_substances', 'Spinetoram'), { name: 'Spinetoram', status: 'Approved' }));
+    await assertFails(setDoc(doc(alice(), 'eu_mrls', '805_0231010'), { value: 9 }));
+    await assertFails(deleteDoc(doc(alice(), 'eu_mrls', '805_0231010')));
+  });
+});
+
 describe('everything else', () => {
   test('the user root document and unknown collections are closed', async () => {
     await assertFails(getDoc(doc(alice(), 'users', 'alice')));

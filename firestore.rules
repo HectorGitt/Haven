@@ -726,6 +726,17 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // The wider EU registry (CC BY 4.0), written by the weekly import only. Phones query it
+    // on demand and never sync it.
+    match /eu_substances/{substanceId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /eu_mrls/{limitId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // 6. Default Deny for all other collections and subcollections
     match /{document=**} {
       allow read, write: if false;

@@ -464,13 +464,6 @@ export function App() {
             Under the hood
           </button>
         </nav>
-
-        <div className="sidebar-foot">
-          <span>
-            <strong>Records only.</strong> Haven never tells you what to spray or how much. Safe
-            dates come from label intervals, worked out by plain code.
-          </span>
-        </div>
       </aside>
 
       <div className="main">

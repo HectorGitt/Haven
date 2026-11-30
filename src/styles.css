@@ -437,23 +437,6 @@ pre {
     text-align: center;
   }
 
-  .sidebar-foot {
-    margin-top: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    border-radius: var(--radius);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .sidebar-foot strong {
-    color: var(--ink);
-  }
-
   .main {
     padding-bottom: 0;
   }

@@ -413,7 +413,7 @@ export function App() {
       ? { kind: 'nano', long: 'On-device AI · Gemini Nano', short: 'On-device', icon: Cpu }
       : firebaseRt.configured && isOnline
         ? { kind: 'cloud', long: 'Cloud AI · Gemini', short: 'Cloud', icon: Cloud }
-        : { kind: 'rules', long: 'Offline rules engine', short: 'Rules', icon: ShieldCheck };
+        : { kind: 'rules', long: 'Offline · notes wait for Gemini', short: 'Offline', icon: ShieldCheck };
   const EngineIcon = engine.icon;
   const canDownloadNano =
     nanoCap.status === 'downloadable' || nanoCap.status === 'downloading' || downloadingNano;

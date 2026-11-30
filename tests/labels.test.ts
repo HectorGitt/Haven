@@ -31,3 +31,35 @@ test('label documents become the table: server fields dropped, missing built-in 
   assert.equal(table.some((p) => p.id === 'broken-row'), false, 'malformed rows are ignored');
   assert.equal(table.length, DEFAULT_PRODUCTS.length, 'every other built-in label is still there');
 });
+
+const euInfo = (status: string, expiryDate: string | null) => ({
+  approved: status === 'Approved',
+  substances: [{ name: 'Spinetoram', status, approvalDate: null, expiryDate, cas: null, residue: null }],
+  crops: {},
+  unmappedCrops: [],
+  source: 'EU Pesticides Database',
+  importedAt: '2026-11-30T00:00:00.000Z',
+});
+
+test('a substance the EU no longer approves holds EU export and says why', () => {
+  const spinetoram = DEFAULT_PRODUCTS.find((p) => p.id === 'spinetoram')!;
+  assert.equal(spinetoram.markets.euExportAllowed, true, 'the reviewed table still says EU-OK');
+  const [fromServer] = toLabelTable([{ ...spinetoram, eu: euInfo('Not approved', '2024-06-30'), euHash: 'x' }]);
+  assert.equal(fromServer.markets.euExportAllowed, false);
+  assert.match(fromServer.restrictedWarning ?? '', /Not approved in the EU: Spinetoram \(approval ended 30 Jun 2024\)/);
+  assert.equal(fromServer.markets.usEpaAllowed, spinetoram.markets.usEpaAllowed, 'other markets untouched');
+  assert.equal(fromServer.defaultPhiDays, spinetoram.defaultPhiDays, 'the waiting period still comes from the label');
+});
+
+test('the EU registry never loosens a label', () => {
+  const dichlorvos = DEFAULT_PRODUCTS.find((p) => p.id === 'dichlorvos')!;
+  assert.equal(dichlorvos.markets.euExportAllowed, false);
+  const [held] = toLabelTable([{ ...dichlorvos, eu: euInfo('Approved', '2030-01-01') }]);
+  assert.equal(held.markets.euExportAllowed, false, 'an EU approval does not lift a reviewed hold');
+  assert.equal(held.restrictedWarning, dichlorvos.restrictedWarning);
+
+  const karate = DEFAULT_PRODUCTS.find((p) => p.id === 'lambda-cyhalothrin')!;
+  const [ok] = toLabelTable([{ ...karate, eu: euInfo('Approved', '2029-01-31') }]);
+  assert.equal(ok.markets.euExportAllowed, true);
+  assert.equal(ok.restrictedWarning, karate.restrictedWarning);
+});

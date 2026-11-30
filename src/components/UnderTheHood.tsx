@@ -125,11 +125,11 @@ export function UnderTheHood({
         </div>
         <div className="route-card rules">
           <h3>
-            <ShieldCheck size={16} /> Offline rules
+            <ShieldCheck size={16} /> Safety net
           </h3>
           <p>
-            When no model is available at all, plain matching rules still read the note, so the
-            diary never stops working.
+            Not an engine: with no model and no signal, plain matching drafts the note and anything
+            hard waits for Cloud Gemini, so the diary never stops working.
           </p>
           <span className="count">{snap.fallbackCount}</span>
           <span className="small muted">calls</span>

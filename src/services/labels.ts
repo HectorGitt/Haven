@@ -15,13 +15,40 @@ export type LabelSource = 'firestore' | 'firestore_cached' | 'bundled';
 /** Server bookkeeping fields that aren't part of a label. */
 const SERVER_FIELDS = ['origin', 'contentHash', 'updatedAt', 'euHash'] as const;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** '2024-06-30' -> '30 Jun 2024'. */
+function euDay(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+/**
+ * Pure: apply the EU registry import to a label. It can only make a label stricter: when the
+ * EU no longer approves one of its active substances, EU export is held and the label says why.
+ * A label the reviewed table already holds for the EU is left as reviewed.
+ */
+export function applyEuRegistry(p: ProductEntry): ProductEntry {
+  if (!p.eu || p.eu.approved !== false || !p.markets.euExportAllowed) return p;
+  const notApproved = p.eu.substances.filter((s) => s.status !== 'Approved');
+  if (!notApproved.length) return p;
+  const what = notApproved
+    .map((s) => (s.expiryDate ? `${s.name} (approval ended ${euDay(s.expiryDate)})` : s.name))
+    .join(', ');
+  const euNote = `Not approved in the EU: ${what}. Source: EU Pesticides Database. Residues risk rejection at the EU border.`;
+  return {
+    ...p,
+    markets: { ...p.markets, euExportAllowed: false, euMrlNote: euNote },
+    restrictedWarning: p.restrictedWarning ? `${p.restrictedWarning} ${euNote}` : euNote,
+  };
+}
+
 /** Pure: turn label documents into the table, keeping built-in labels the server lacks. */
 export function toLabelTable(docs: Record<string, unknown>[]): ProductEntry[] {
   const fromServer = docs
     .map((d) => {
       const entry = { ...d } as Record<string, unknown>;
       for (const f of SERVER_FIELDS) delete entry[f];
-      return entry as unknown as ProductEntry;
+      return applyEuRegistry(entry as unknown as ProductEntry);
     })
     .filter(
       (p) =>

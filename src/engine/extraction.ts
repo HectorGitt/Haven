@@ -70,7 +70,7 @@ export const EXPIRY_PATTERN =
  * Turn a model's JSON answer into a draft. Pure (no Firebase, no clock unless `today` is
  * omitted) so it can be tested against real model outputs.
  *
- * The model is helpful, not trusted: the product must resolve through the label table,
+ * The AI reads the note; the label sets the date: the product must resolve through the label table,
  * dates on the device come from code when the note has a phrase code understands, and
  * the fields Nano got wrong in testing (splits, confidence, notes) are worked out here.
  */

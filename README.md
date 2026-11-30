@@ -18,15 +18,15 @@ Every crop sprayed with an insecticide, fungicide, or herbicide has two mandator
 
 ---
 
-## The Solution: *"The Model Is Helpful, Not Trusted"*
+## The Solution: *"The AI Reads the Note. The Label Sets the Date."*
 **Haven** strictly separates *messy human input understanding* (Hybrid AI) from *safety-critical compliance math* (deterministic code + sourced product labels):
 
 1. **Records Only — Zero Dosage or Spray Advice:** Haven never tells anyone what to spray or how much. Growers speak, type, or photograph the bottle they used; plain TypeScript computes every safe harvest date and worker re-entry window, and **nothing enters the diary without explicit grower confirmation**.
-2. **Three-Tier Hybrid Routing (`Firebase AI Logic`):**
+2. **Hybrid Routing (`Firebase AI Logic`):**
    - **On-Device (`InferenceMode.PREFER_ON_DEVICE` · Gemini Nano):** Parses everyday notes in English, Spanish, French, Portuguese, regional slang, and hurried field typos locally at `$0.00` cloud cost and `0 B` network traffic using a deliberately minimal 5-field JSON `responseConstraint` schema.
    - **Cloud Escalation (`InferenceMode.ONLY_IN_CLOUD` · Cloud Gemini + `Schema.object`):** Splits multi-product tank-mix notes into individual plot entries and writes executive buyer compliance summaries.
    - **Dead-Zone Queue → Human Review:** Notes (and bottle photos) captured with zero signal are stored locally and automatically audited by Cloud Gemini when connectivity returns, landing in a grower confirmation queue (`ReviewQueue`) rather than auto-writing to the diary.
-   - **Offline Rules Engine:** When neither Gemini Nano nor signal is available (e.g., a budget phone in airplane mode), deterministic extraction rules still parse notes offline (`25/25` on the multi-region benchmark and `19/20` on unseen held-out field notes, escalating the 1 unknown brand rather than guessing).
+   - **Safety Net, Not a Third Engine:** When neither Gemini Nano nor signal is available (e.g., a budget phone in airplane mode), plain matching drafts the note so the diary never stops working, and anything hard waits for Cloud Gemini. On its own it scores `25/25` on the multi-region benchmark and `19/20` on unseen held-out field notes, escalating the 1 unknown brand rather than guessing.
 3. **Multimodal Bottle Label Reader + Grower's Farm Shelf:**
    - Photograph a pesticide container (`PREFER_ON_DEVICE` image input → Cloud Gemini fallback). AI *only transcribes* printed text; deterministic code matches against **32 EPA/manufacturer-cited active ingredients**, refusing brand/ingredient conflicts, non-pesticides, and fuzzy guesses on printed labels.
    - For bottles outside the reference table, growers can confirm the waiting period printed on their physical label to save it to their private **Farm Shelf** (explicitly badged `From your bottle label` and held from automatic export clearance).
@@ -44,6 +44,11 @@ Every crop sprayed with an insecticide, fungicide, or herbicide has two mandator
    - Share a 6-character Co-op code across member phones and the packhouse desk (`Firestore onSnapshot`) to screen shared shipments against `EU export`, `US buyer`, `Organic`, or `Local market` rules.
    - **Roles, enforced by the security rules:** the room's creator is its **manager** (renames the room, changes roles, removes members); members who join with the code are **growers** (share their own plots); a manager can make anyone an **inspector** (packhouse, buyer or auditor: reads every lot, publishes nothing). Knowing a room's code is not enough to read its lots: only members can.
    - Print real ISO QR crate labels (`qrcode-generator`) that open a zero-login `/verify/{id}` check page recomputing harvest readiness *for today* backed by a **SHA-256 chain digest** over every confirmed spray record.
+
+8. **A Live Label Table, Checked Against the EU Registry:**
+   - Every waiting period comes from the **label table in Firestore** (`label_products`), written only by Cloud Functions and read live by every phone (`onSnapshot`, cached offline). A correction reaches open phones without an app update; the copy built into the app is the floor for a first launch with no signal.
+   - Each week **`refreshEuLabels`** streams the **EU Pesticides Database** (European Commission, DG SANTE, CC BY 4.0): approval status for all **1,486 EU active substances** and the **9,288 maximum residue levels** currently in force on Haven's crops, through a reviewed name and crop-code mapping (never fuzzy matching). Unchanged rows are skipped, withdrawn rows are deleted, and an incomplete download writes nothing.
+   - The registry can only make a label stricter. It caught two that the reviewed table still cleared for export: **spinetoram** and **spirotetramat**, both withdrawn by the EU in 2024. Haven now holds EU export for them and says why. Phones sync only the 32 labels; the wider EU data stays on the server for on-demand lookups.
 
 ---
 
@@ -89,10 +94,11 @@ npm run build
 Every push runs [GitHub Actions](.github/workflows/ci.yml): lint, typecheck, unit tests, Cloud Functions tests and the production build, plus three emulator suites (they need Java 21 locally):
 
 ```bash
-# Security rules: owner-only diary, co-op roles, public-but-unlistable passports (23 tests)
+# Security rules: owner-only diary, co-op roles, public-but-unlistable passports, read-only labels and EU data
 npx firebase-tools emulators:exec --only firestore --project demo-haven "npm run test:rules"
 
-# Account deletion removes all of one grower's data and none of anyone else's
+# Account deletion removes all of one grower's data and none of anyone else's;
+# the label table and EU import write, skip and delete exactly what they should
 npm ci --prefix functions
 npx firebase-tools emulators:exec --only firestore,auth --project demo-haven "npm run test:emulator"
 
@@ -119,6 +125,12 @@ npx firebase-tools emulators:exec --only auth,firestore --project demo-haven "np
      ```bash
      npx -y firebase-tools@latest functions:secrets:set MAPS_SERVER_KEY
      npx -y firebase-tools@latest deploy --only functions
+     ```
+     For the label table and the weekly EU import, set an operator token and load the table once:
+     ```bash
+     npx -y firebase-tools@latest functions:secrets:set LABELS_ADMIN_TOKEN   # 32+ random characters
+     curl -X POST -H "Authorization: Bearer $LABELS_ADMIN_TOKEN" -d '{}' https://<region>-<project>.cloudfunctions.net/refreshLabelTableNow
+     curl -X POST -H "Authorization: Bearer $LABELS_ADMIN_TOKEN" -d '{}' "https://<region>-<project>.cloudfunctions.net/refreshLabelTableNow?source=eu"
      ```
      The default compute service account needs `Cloud Datastore User` and `Firebase Cloud Messaging API Admin` for the reminder functions. Function helpers are tested with `npm run test:functions`.
 5. For local App Check development (`VITE_FIREBASE_APPCHECK_DEBUG=true`), register the debug token under **Firebase Console → App Check → Apps → Manage debug tokens**.

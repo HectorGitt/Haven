@@ -33,11 +33,11 @@ const CONFIG: Record<
     tip: 'Sent to Cloud Gemini through Firebase AI Logic for a harder note or a longer task.',
   },
   DETERMINISTIC_FALLBACK: {
-    full: 'Offline rules engine',
-    compact: 'Offline rules',
+    full: 'Safety-net draft (no model)',
+    compact: 'Safety net',
     className: 'route-fallback',
     icon: ShieldCheck,
-    tip: 'No AI model was available, so plain matching rules read the note.',
+    tip: 'No AI model was available, so plain matching made a draft; harder notes wait for Cloud Gemini.',
   },
 };
 
